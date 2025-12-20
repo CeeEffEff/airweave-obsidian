@@ -17,7 +17,7 @@ class BaseEmbedder(ABC):
 
     _instance: Optional["BaseEmbedder"] = None
 
-    def __new__(cls):
+    def __new__(cls, *args, **kwargs):
         """Singleton pattern - one instance per pod."""
         if cls._instance is None:
             cls._instance = super().__new__(cls)
@@ -25,9 +25,7 @@ class BaseEmbedder(ABC):
         return cls._instance
 
     @abstractmethod
-    async def embed_many(
-        self, texts: List[str], sync_context: SyncContext
-    ) -> List[List[float]] | List[SparseEmbedding]:
+    async def embed_many(self, texts: List[str], sync_context: SyncContext) -> List[List[float]] | List[SparseEmbedding]:
         """Embed batch of texts.
 
         Args:

@@ -15,7 +15,7 @@ from airweave.platform.sync.exceptions import SyncFailureError
 from ._base import BaseEmbedder
 
 
-class DenseEmbedder(BaseEmbedder):
+class OpenAIDenseEmbedder(BaseEmbedder):
     """OpenAI dense embedder with dynamic model selection (non-singleton).
 
     IMPORTANT: No longer a singleton! Each collection may use different embedding models,
@@ -98,16 +98,13 @@ class DenseEmbedder(BaseEmbedder):
         for i, text in enumerate(texts):
             if not text or not text.strip():
                 raise SyncFailureError(
-                    f"PROGRAMMING ERROR: Empty text at index {i}. "
-                    f"Textual representation must be set before embedding."
+                    f"PROGRAMMING ERROR: Empty text at index {i}. Textual representation must be set before embedding."
                 )
 
         # Count tokens for the entire batch
         # Use allowed_special="all" to handle special tokens like <|endoftext|>
         # that may appear in user content
-        total_tokens = sum(
-            len(self._tokenizer.encode(text, allowed_special="all")) for text in texts
-        )
+        total_tokens = sum(len(self._tokenizer.encode(text, allowed_special="all")) for text in texts)
 
         sync_context.logger.debug(f"Embedding {len(texts)} texts with {total_tokens} total tokens")
 
@@ -118,14 +115,10 @@ class DenseEmbedder(BaseEmbedder):
 
         if len(texts) > MAX_TEXTS_PER_SUBBATCH:
             # Create sub-batches
-            sub_batches = [
-                texts[i : i + MAX_TEXTS_PER_SUBBATCH]
-                for i in range(0, len(texts), MAX_TEXTS_PER_SUBBATCH)
-            ]
+            sub_batches = [texts[i : i + MAX_TEXTS_PER_SUBBATCH] for i in range(0, len(texts), MAX_TEXTS_PER_SUBBATCH)]
 
             sync_context.logger.debug(
-                f"[EMBED] Starting {len(sub_batches)} sub-batches "
-                f"(max {self.MAX_CONCURRENT_REQUESTS} concurrent)"
+                f"[EMBED] Starting {len(sub_batches)} sub-batches (max {self.MAX_CONCURRENT_REQUESTS} concurrent)"
             )
 
             # Process sub-batches concurrently with semaphore limit
@@ -134,9 +127,7 @@ class DenseEmbedder(BaseEmbedder):
             active_lock = asyncio.Lock()
             batch_start_time = time.monotonic()
 
-            async def embed_with_semaphore(
-                batch_idx: int, sub_batch: List[str]
-            ) -> List[List[float]]:
+            async def embed_with_semaphore(batch_idx: int, sub_batch: List[str]) -> List[List[float]]:
                 nonlocal active_count
                 wait_start = time.monotonic()
 
@@ -156,8 +147,7 @@ class DenseEmbedder(BaseEmbedder):
                         result = await self._embed_sub_batch(sub_batch, sync_context)
                         elapsed = time.monotonic() - start_time
                         sync_context.logger.debug(
-                            f"[EMBED] Batch {batch_idx + 1}/{len(sub_batches)} DONE "
-                            f"in {elapsed:.2f}s (texts={len(sub_batch)})"
+                            f"[EMBED] Batch {batch_idx + 1}/{len(sub_batches)} DONE in {elapsed:.2f}s (texts={len(sub_batch)})"
                         )
                         return result
                     finally:
@@ -165,9 +155,7 @@ class DenseEmbedder(BaseEmbedder):
                             active_count -= 1
 
             # Execute all sub-batches concurrently (limited by semaphore)
-            results = await asyncio.gather(
-                *[embed_with_semaphore(i, sb) for i, sb in enumerate(sub_batches)]
-            )
+            results = await asyncio.gather(*[embed_with_semaphore(i, sb) for i, sb in enumerate(sub_batches)])
 
             total_time = time.monotonic() - batch_start_time
             sync_context.logger.debug(
@@ -180,9 +168,7 @@ class DenseEmbedder(BaseEmbedder):
 
         # Check if we need to split due to token limit
         if total_tokens > self.MAX_TOKENS_PER_REQUEST:
-            sync_context.logger.debug(
-                f"Batch exceeds {self.MAX_TOKENS_PER_REQUEST} tokens, splitting in half"
-            )
+            sync_context.logger.debug(f"Batch exceeds {self.MAX_TOKENS_PER_REQUEST} tokens, splitting in half")
             mid = len(texts) // 2
             first_half = await self.embed_many(texts[:mid], sync_context)
             second_half = await self.embed_many(texts[mid:], sync_context)
@@ -193,15 +179,11 @@ class DenseEmbedder(BaseEmbedder):
 
         # Validate result count matches input count
         if len(embeddings) != len(texts):
-            raise SyncFailureError(
-                f"PROGRAMMING ERROR: Got {len(embeddings)} embeddings for {len(texts)} texts"
-            )
+            raise SyncFailureError(f"PROGRAMMING ERROR: Got {len(embeddings)} embeddings for {len(texts)} texts")
 
         return embeddings
 
-    async def _embed_sub_batch(
-        self, texts: List[str], sync_context: SyncContext
-    ) -> List[List[float]]:
+    async def _embed_sub_batch(self, texts: List[str], sync_context: SyncContext) -> List[List[float]]:
         """Embed a sub-batch, handling token limit splitting if needed.
 
         This is called from concurrent processing and handles cases where
@@ -237,9 +219,7 @@ class DenseEmbedder(BaseEmbedder):
 
         # Check if we need to split due to token limit
         if total_tokens > self.MAX_TOKENS_PER_REQUEST:
-            sync_context.logger.debug(
-                f"Sub-batch exceeds {self.MAX_TOKENS_PER_REQUEST} tokens, splitting in half"
-            )
+            sync_context.logger.debug(f"Sub-batch exceeds {self.MAX_TOKENS_PER_REQUEST} tokens, splitting in half")
             mid = len(texts) // 2
             first_half = await self._embed_sub_batch(texts[:mid], sync_context)
             second_half = await self._embed_sub_batch(texts[mid:], sync_context)
@@ -279,8 +259,7 @@ class DenseEmbedder(BaseEmbedder):
             # Log timing breakdown
             if rate_limit_wait > 0.1 or api_time > 5.0:
                 sync_context.logger.debug(
-                    f"[EMBED] API call: {len(batch)} texts, "
-                    f"rate_limit_wait={rate_limit_wait:.2f}s, api_time={api_time:.2f}s"
+                    f"[EMBED] API call: {len(batch)} texts, rate_limit_wait={rate_limit_wait:.2f}s, api_time={api_time:.2f}s"
                 )
 
             # Extract embeddings
@@ -288,16 +267,11 @@ class DenseEmbedder(BaseEmbedder):
 
             # Validate response
             if len(embeddings) != len(batch):
-                raise SyncFailureError(
-                    f"OpenAI returned {len(embeddings)} embeddings for {len(batch)} texts"
-                )
+                raise SyncFailureError(f"OpenAI returned {len(embeddings)} embeddings for {len(batch)} texts")
 
             # Validate dimensions
             if embeddings and len(embeddings[0]) != self.VECTOR_DIMENSIONS:
-                raise SyncFailureError(
-                    f"OpenAI returned {len(embeddings[0])}-dim vectors, "
-                    f"expected {self.VECTOR_DIMENSIONS}"
-                )
+                raise SyncFailureError(f"OpenAI returned {len(embeddings[0])}-dim vectors, expected {self.VECTOR_DIMENSIONS}")
 
             return embeddings
 
@@ -311,15 +285,13 @@ class DenseEmbedder(BaseEmbedder):
             # This shouldn't happen if _embed_sub_batch worked, but handle it as fallback
             if "maximum context length" in error_msg or "max_tokens" in error_msg:
                 sync_context.logger.error(
-                    f"[EMBED] Token limit exceeded for batch of {len(batch)} texts, "
-                    f"returning zero vectors. Error: {e}"
+                    f"[EMBED] Token limit exceeded for batch of {len(batch)} texts, returning zero vectors. Error: {e}"
                 )
                 return [[0.0] * self.VECTOR_DIMENSIONS for _ in batch]
 
             # Other transient errors - log and skip batch
             # Don't kill the entire sync for a single batch failure
             sync_context.logger.error(
-                f"[EMBED] OpenAI API error for batch of {len(batch)} texts, "
-                f"returning zero vectors. Error: {e}"
+                f"[EMBED] OpenAI API error for batch of {len(batch)} texts, returning zero vectors. Error: {e}"
             )
             return [[0.0] * self.VECTOR_DIMENSIONS for _ in batch]

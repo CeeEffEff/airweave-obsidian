@@ -33,6 +33,7 @@ from airweave.search.operations import (
     UserFilter,
 )
 from airweave.search.providers._base import BaseProvider
+from airweave.search.providers.anthropic import AnthropicProvider
 from airweave.search.providers.cerebras import CerebrasProvider
 from airweave.search.providers.cohere import CohereProvider
 from airweave.search.providers.groq import GroqProvider
@@ -108,9 +109,7 @@ class SearchFactory:
         temporal_supporting_sources = None
         if params["temporal_weight"] > 0 and has_vector_sources:
             try:
-                temporal_supporting_sources = await self._get_temporal_supporting_sources(
-                    db, collection, ctx, emitter
-                )
+                temporal_supporting_sources = await self._get_temporal_supporting_sources(db, collection, ctx, emitter)
             except Exception as e:
                 # If we can't determine source support, raise the error
                 raise ValueError(f"Failed to check temporal relevance support: {e}") from e
@@ -140,19 +139,14 @@ class SearchFactory:
         )
 
         self._log_search_context(ctx, request_id, collection_id, stream, search_request, params)
-        ctx.logger.info(
-            f"[SearchFactory] Mode summary: has_federated={has_federated_sources}, "
-            f"has_vector={has_vector_sources}"
-        )
+        ctx.logger.info(f"[SearchFactory] Mode summary: has_federated={has_federated_sources}, has_vector={has_vector_sources}")
 
         return search_context
 
     def _apply_defaults_and_validate(self, search_request: SearchRequest) -> Dict[str, Any]:
         """Apply defaults to search request and validate parameters."""
         retrieval_strategy = (
-            search_request.retrieval_strategy
-            if search_request.retrieval_strategy is not None
-            else defaults.retrieval_strategy
+            search_request.retrieval_strategy if search_request.retrieval_strategy is not None else defaults.retrieval_strategy
         )
         offset = search_request.offset if search_request.offset is not None else defaults.offset
         limit = search_request.limit if search_request.limit is not None else defaults.limit
@@ -162,32 +156,20 @@ class SearchFactory:
         if limit < 1:
             raise HTTPException(status_code=422, detail="limit must be >= 1")
 
-        expand_query = (
-            search_request.expand_query
-            if search_request.expand_query is not None
-            else defaults.expand_query
-        )
+        expand_query = search_request.expand_query if search_request.expand_query is not None else defaults.expand_query
         interpret_filters = (
-            search_request.interpret_filters
-            if search_request.interpret_filters is not None
-            else defaults.interpret_filters
+            search_request.interpret_filters if search_request.interpret_filters is not None else defaults.interpret_filters
         )
         rerank = search_request.rerank if search_request.rerank is not None else defaults.rerank
         generate_answer = (
-            search_request.generate_answer
-            if search_request.generate_answer is not None
-            else defaults.generate_answer
+            search_request.generate_answer if search_request.generate_answer is not None else defaults.generate_answer
         )
         temporal_weight = (
-            search_request.temporal_relevance
-            if search_request.temporal_relevance is not None
-            else defaults.temporal_relevance
+            search_request.temporal_relevance if search_request.temporal_relevance is not None else defaults.temporal_relevance
         )
 
         if not (0 <= temporal_weight <= 1):
-            raise HTTPException(
-                status_code=422, detail="temporal_relevance must be between 0 and 1"
-            )
+            raise HTTPException(status_code=422, detail="temporal_relevance must be between 0 and 1")
 
         return {
             "retrieval_strategy": retrieval_strategy,
@@ -204,10 +186,7 @@ class SearchFactory:
         """Log information about source modes."""
         try:
             federated_classes = [s.__class__.__name__ for s in federated_sources]
-            ctx.logger.info(
-                f"[SearchFactory] Federated sources (n={len(federated_classes)}): "
-                f"{federated_classes}"
-            )
+            ctx.logger.info(f"[SearchFactory] Federated sources (n={len(federated_classes)}): {federated_classes}")
         except Exception:
             pass
         ctx.logger.info(f"[SearchFactory] Vector-backed sources present: {has_vector_sources}")
@@ -282,9 +261,7 @@ class SearchFactory:
             vector_size: Vector dimensions for this collection (used by EmbedQuery)
         """
         return {
-            "query_expansion": (
-                QueryExpansion(providers=providers["expansion"]) if params["expand_query"] else None
-            ),
+            "query_expansion": (QueryExpansion(providers=providers["expansion"]) if params["expand_query"] else None),
             "query_interpretation": (
                 QueryInterpretation(providers=providers["interpretation"])
                 if (params["interpret_filters"] and has_vector_sources)
@@ -300,9 +277,7 @@ class SearchFactory:
                 else None
             ),
             "temporal_relevance": (
-                TemporalRelevance(
-                    weight=params["temporal_weight"], supporting_sources=temporal_supporting_sources
-                )
+                TemporalRelevance(weight=params["temporal_weight"], supporting_sources=temporal_supporting_sources)
                 if (
                     params["temporal_weight"] > 0
                     and has_vector_sources
@@ -312,9 +287,7 @@ class SearchFactory:
                 else None
             ),
             "user_filter": (
-                UserFilter(filter=search_request.filter)
-                if (search_request.filter and has_vector_sources)
-                else None
+                UserFilter(filter=search_request.filter) if (search_request.filter and has_vector_sources) else None
             ),
             "retrieval": (
                 Retrieval(
@@ -335,9 +308,7 @@ class SearchFactory:
                 else None
             ),
             "reranking": (Reranking(providers=providers["rerank"]) if params["rerank"] else None),
-            "generate_answer": (
-                GenerateAnswer(providers=providers["answer"]) if params["generate_answer"] else None
-            ),
+            "generate_answer": (GenerateAnswer(providers=providers["answer"]) if params["generate_answer"] else None),
         }
 
     def _log_search_context(
@@ -373,6 +344,7 @@ class SearchFactory:
             "groq": getattr(settings, "GROQ_API_KEY", None),
             "openai": getattr(settings, "OPENAI_API_KEY", None),
             "cohere": getattr(settings, "COHERE_API_KEY", None),
+            "anthropic": getattr(settings, "ANTHROPIC_API_KEY", None),
         }
 
     def _create_provider_for_each_operation(
@@ -392,30 +364,20 @@ class SearchFactory:
             providers["embed"] = self._create_embedding_provider(api_keys, ctx, vector_size)
 
         # Create LLM providers for enabled operations
-        providers.update(
-            self._create_llm_providers(
-                api_keys, params, has_federated_sources, has_vector_sources, ctx
-            )
-        )
+        providers.update(self._create_llm_providers(api_keys, params, has_federated_sources, has_vector_sources, ctx))
 
         ctx.logger.debug(f"[SearchFactory] Providers: {providers}")
         return providers
 
-    def _create_embedding_provider(
-        self, api_keys: Dict[str, Optional[str]], ctx: ApiContext, vector_size: int
-    ) -> BaseProvider:
+    def _create_embedding_provider(self, api_keys: Dict[str, Optional[str]], ctx: ApiContext, vector_size: int) -> BaseProvider:
         """Create embedding provider for vector-backed search.
 
         Note: Returns single provider, not a list. Embeddings must use consistent
         models within a collection and cannot fallback to different providers.
         """
-        providers = self._init_all_providers_for_operation(
-            "embed_query", api_keys, ctx, vector_size
-        )
+        providers = self._init_all_providers_for_operation("embed_query", api_keys, ctx, vector_size)
         if not providers:
-            raise ValueError(
-                "Embedding provider required for vector-backed search. Configure OPENAI_API_KEY"
-            )
+            raise ValueError("Embedding provider required for vector-backed search. Configure OPENAI_API_KEY")
         # Return first (and only) available embedding provider
         return providers[0]
 
@@ -477,8 +439,7 @@ class SearchFactory:
                 "reranking",
                 api_keys,
                 ctx,
-                "Reranking enabled but no provider available. "
-                "Configure COHERE_API_KEY, GROQ_API_KEY, or OPENAI_API_KEY",
+                "Reranking enabled but no provider available. Configure COHERE_API_KEY, GROQ_API_KEY, or OPENAI_API_KEY",
             )
 
         # Answer generation
@@ -509,9 +470,7 @@ class SearchFactory:
         if not provider_list:
             raise ValueError(error_message)
         providers[key] = provider_list
-        ctx.logger.debug(
-            f"[SearchFactory] Initialized {len(provider_list)} provider(s) for {operation_name}"
-        )
+        ctx.logger.debug(f"[SearchFactory] Initialized {len(provider_list)} provider(s) for {operation_name}")
 
     async def _has_vector_sources(self, db: AsyncSession, collection, ctx: ApiContext) -> bool:
         """Return True if collection has any non-federated (vector-backed) sources."""
@@ -531,9 +490,7 @@ class SearchFactory:
                     return True
             return False
         except Exception:
-            raise ValueError(
-                f"Error getting vector sources for collection {collection.readable_id}"
-            )
+            raise ValueError(f"Error getting vector sources for collection {collection.readable_id}")
 
     async def _get_temporal_supporting_sources(
         self, db: AsyncSession, collection, ctx: ApiContext, emitter: EventEmitter
@@ -565,9 +522,7 @@ class SearchFactory:
         for source_connection in source_connections:
             source_model = await crud.source.get_by_short_name(db, source_connection.short_name)
             if not source_model:
-                raise ValueError(
-                    f"Source model not found for short_name={source_connection.short_name}"
-                )
+                raise ValueError(f"Source model not found for short_name={source_connection.short_name}")
 
             # Check if source supports temporal relevance
             supports_temporal = getattr(source_model, "supports_temporal_relevance", True)
@@ -580,8 +535,7 @@ class SearchFactory:
         # Log the results
         if supporting_sources:
             ctx.logger.info(
-                f"[SearchFactory] Temporal relevance: {len(supporting_sources)} "
-                f"supporting source(s): {supporting_sources}"
+                f"[SearchFactory] Temporal relevance: {len(supporting_sources)} supporting source(s): {supporting_sources}"
             )
         if non_supporting_sources:
             ctx.logger.info(
@@ -647,9 +601,7 @@ class SearchFactory:
 
             # Build model configs for each type
             llm_config = self._build_llm_config(provider_spec, entry.get("llm"))
-            embedding_config = self._build_embedding_config_for_vector_size(
-                provider_spec, entry.get("embedding"), vector_size
-            )
+            embedding_config = self._build_embedding_config_for_vector_size(provider_spec, entry.get("embedding"), vector_size)
             rerank_config = self._build_rerank_config(provider_spec, entry.get("rerank"))
 
             model_spec = ProviderModelSpec(
@@ -660,46 +612,30 @@ class SearchFactory:
 
             # Initialize provider with complete model spec
             try:
-                provider = None
                 if provider_name == "cerebras":
-                    ctx.logger.debug(
-                        f"[Factory] Attempting to initialize CerebrasProvider for {operation_name}"
-                    )
-                    provider = CerebrasProvider(api_key=api_key, model_spec=model_spec, ctx=ctx)
+                    ctx.logger.debug(f"[Factory] Attempting to initialize CerebrasProvider for {operation_name}")
+                    initialized_providers.append(CerebrasProvider(api_key=api_key, model_spec=model_spec, ctx=ctx))
                 elif provider_name == "groq":
-                    ctx.logger.debug(
-                        f"[Factory] Attempting to initialize GroqProvider for {operation_name}"
-                    )
-                    provider = GroqProvider(api_key=api_key, model_spec=model_spec, ctx=ctx)
+                    ctx.logger.debug(f"[Factory] Attempting to initialize GroqProvider for {operation_name}")
+                    initialized_providers.append(GroqProvider(api_key=api_key, model_spec=model_spec, ctx=ctx))
                 elif provider_name == "openai":
-                    ctx.logger.debug(
-                        f"[Factory] Attempting to initialize OpenAIProvider for {operation_name}"
-                    )
-                    provider = OpenAIProvider(api_key=api_key, model_spec=model_spec, ctx=ctx)
+                    ctx.logger.debug(f"[Factory] Attempting to initialize OpenAIProvider for {operation_name}")
+                    initialized_providers.append(OpenAIProvider(api_key=api_key, model_spec=model_spec, ctx=ctx))
                 elif provider_name == "cohere":
-                    ctx.logger.debug(
-                        f"[Factory] Attempting to initialize CohereProvider for {operation_name}"
-                    )
-                    provider = CohereProvider(api_key=api_key, model_spec=model_spec, ctx=ctx)
-
-                if provider:
-                    initialized_providers.append(provider)
-                    ctx.logger.debug(
-                        f"[Factory] Successfully initialized {provider_name} for {operation_name}"
-                    )
+                    ctx.logger.debug(f"[Factory] Attempting to initialize CohereProvider for {operation_name}")
+                    initialized_providers.append(CohereProvider(api_key=api_key, model_spec=model_spec, ctx=ctx))
+                elif provider_name == "anthropic":
+                    ctx.logger.debug(f"[Factory] Attempting to initialize AnthropicProvider for {operation_name}")
+                    initialized_providers.append(AnthropicProvider(api_key=api_key, model_spec=model_spec, ctx=ctx))
             except Exception as e:
                 # Provider initialization failed (bad API key, missing tokenizer, etc.)
                 # Continue with next provider - don't add to list
-                ctx.logger.warning(
-                    f"[Factory] Failed to initialize {provider_name} for {operation_name}: {e}"
-                )
+                ctx.logger.warning(f"[Factory] Failed to initialize {provider_name} for {operation_name}: {e}")
                 continue
 
         return initialized_providers
 
-    def _build_llm_config(
-        self, provider_spec: dict, model_key: Optional[str]
-    ) -> Optional[LLMModelConfig]:
+    def _build_llm_config(self, provider_spec: dict, model_key: Optional[str]) -> Optional[LLMModelConfig]:
         """Build LLMModelConfig from provider spec."""
         if not model_key:
             return None
@@ -710,9 +646,7 @@ class SearchFactory:
 
         return LLMModelConfig(**model_dict)
 
-    def _build_embedding_config(
-        self, provider_spec: dict, model_key: Optional[str]
-    ) -> Optional[EmbeddingModelConfig]:
+    def _build_embedding_config(self, provider_spec: dict, model_key: Optional[str]) -> Optional[EmbeddingModelConfig]:
         """Build EmbeddingModelConfig from provider spec."""
         if not model_key:
             return None
@@ -761,9 +695,7 @@ class SearchFactory:
 
         return EmbeddingModelConfig(**model_dict)
 
-    def _build_rerank_config(
-        self, provider_spec: dict, model_key: Optional[str]
-    ) -> Optional[RerankModelConfig]:
+    def _build_rerank_config(self, provider_spec: dict, model_key: Optional[str]) -> Optional[RerankModelConfig]:
         """Build RerankModelConfig from provider spec."""
         if not model_key:
             return None
@@ -774,9 +706,7 @@ class SearchFactory:
 
         return RerankModelConfig(**model_dict)
 
-    async def get_federated_sources(
-        self, db: AsyncSession, collection, ctx: ApiContext
-    ) -> List[BaseSource]:
+    async def get_federated_sources(self, db: AsyncSession, collection, ctx: ApiContext) -> List[BaseSource]:
         """Get instantiated federated sources for a collection.
 
         Args:
@@ -797,9 +727,7 @@ class SearchFactory:
 
             federated_sources = []
             for source_connection in source_connections:
-                source_instance = await self._instantiate_federated_source(
-                    db, source_connection, ctx
-                )
+                source_instance = await self._instantiate_federated_source(db, source_connection, ctx)
                 if source_instance:
                     federated_sources.append(source_instance)
 
@@ -808,9 +736,7 @@ class SearchFactory:
         except Exception as e:
             raise ValueError(f"Error getting federated sources: {e}")
 
-    async def _instantiate_federated_source(
-        self, db: AsyncSession, source_connection, ctx: ApiContext
-    ) -> Optional[BaseSource]:
+    async def _instantiate_federated_source(self, db: AsyncSession, source_connection, ctx: ApiContext) -> Optional[BaseSource]:
         """Instantiate federated source - mirrors sync factory pattern.
 
         Follows the same clean architecture as sync factory's _create_source_instance_with_data
@@ -833,9 +759,7 @@ class SearchFactory:
             return None
 
         # From here, source IS federated - any error should fail the search
-        ctx.logger.info(
-            f"Found federated source: {source_connection.short_name} (id: {source_connection.id})"
-        )
+        ctx.logger.info(f"Found federated source: {source_connection.short_name} (id: {source_connection.id})")
 
         try:
             # Step 2: Build source_connection_data dict
@@ -844,9 +768,7 @@ class SearchFactory:
                 "source_class": source_class,
                 "short_name": source_connection.short_name,
                 "config_fields": source_connection.config_fields,
-                "readable_auth_provider_id": getattr(
-                    source_connection, "readable_auth_provider_id", None
-                ),
+                "readable_auth_provider_id": getattr(source_connection, "readable_auth_provider_id", None),
                 "auth_provider_config": getattr(source_connection, "auth_provider_config", None),
                 "connection_id": getattr(source_connection, "connection_id", None),
                 "integration_credential_id": None,  # Loaded below
@@ -855,13 +777,9 @@ class SearchFactory:
 
             # Load integration_credential_id from connection if exists
             if source_connection_data["connection_id"]:
-                connection = await crud.connection.get(
-                    db, source_connection_data["connection_id"], ctx
-                )
+                connection = await crud.connection.get(db, source_connection_data["connection_id"], ctx)
                 if connection:
-                    source_connection_data["integration_credential_id"] = (
-                        connection.integration_credential_id
-                    )
+                    source_connection_data["integration_credential_id"] = connection.integration_credential_id
 
             # Step 3: Get complete auth configuration (shared utility)
             auth_config = await get_auth_configuration(
@@ -880,9 +798,7 @@ class SearchFactory:
             )
 
             # Step 5: Create source instance
-            source_instance = await source_class.create(
-                source_credentials, config=source_connection_data["config_fields"]
-            )
+            source_instance = await source_class.create(source_credentials, config=source_connection_data["config_fields"])
 
             # Step 6: Set logger
             if hasattr(source_instance, "set_logger"):
@@ -944,9 +860,7 @@ class SearchFactory:
                     f"proxy mode (proxy client manages tokens internally)"
                 )
 
-            ctx.logger.info(
-                f"Successfully instantiated federated source: {source_connection.short_name}"
-            )
+            ctx.logger.info(f"Successfully instantiated federated source: {source_connection.short_name}")
             return source_instance
 
         except Exception as e:

@@ -75,6 +75,17 @@ provider_models:
       max_tokens_per_doc: 8192
       max_documents: 1000
 
+  anthropic:
+    llm:
+      name: "claude-4-5-sonnet-latest"
+      tokenizer: "cl100k_base"  # proxy
+      context_window: 200000
+    embedding: null
+    rerank:
+      name: "claude-4-5-sonnet-latest"
+      tokenizer: "cl100k_base"  # proxy
+      context_window: 200000
+
 # Operation preferences - which provider and which models to use
 # Format: provider: {llm: model_key, embedding: model_key, rerank: model_key}
 operation_preferences:
@@ -86,6 +97,10 @@ operation_preferences:
         rerank: null
       - provider: groq
         llm: llm_big
+        embedding: null
+        rerank: null
+      - provider: anthropic
+        llm: llm
         embedding: null
         rerank: null
       - provider: openai
@@ -101,6 +116,10 @@ operation_preferences:
         rerank: null
       - provider: groq
         llm: llm_big
+        embedding: null
+        rerank: null
+      - provider: anthropic
+        llm: llm
         embedding: null
         rerank: null
       - provider: openai
@@ -125,6 +144,10 @@ operation_preferences:
         llm: llm_small
         embedding: null
         rerank: rerank
+      - provider: anthropic
+        llm: llm
+        embedding: null
+        rerank: rerank
       - provider: openai
         llm: llm_small
         embedding: null
@@ -140,6 +163,10 @@ operation_preferences:
         llm: llm_big
         embedding: null
         rerank: null
+      - provider: anthropic
+        llm: llm
+        embedding: null
+        rerank: null
       - provider: openai
         llm: llm_small
         embedding: null
@@ -153,6 +180,10 @@ operation_preferences:
         rerank: null
       - provider: groq
         llm: llm_big
+        embedding: null
+        rerank: null
+      - provider: anthropic
+        llm: llm
         embedding: null
         rerank: null
       - provider: openai

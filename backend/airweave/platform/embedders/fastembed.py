@@ -3,13 +3,81 @@
 import asyncio
 from typing import List
 
-from fastembed import SparseEmbedding, SparseTextEmbedding
+from fastembed import SparseEmbedding, SparseTextEmbedding, TextEmbedding
 
 from airweave.platform.sync.async_helpers import run_in_thread_pool
 from airweave.platform.sync.context import SyncContext
 from airweave.platform.sync.exceptions import SyncFailureError
 
 from ._base import BaseEmbedder
+
+
+class FastDenseEmbedder(BaseEmbedder):
+    """Singleton dense embedder using fastembed (local, no API).
+
+    Uses BAAI/bge-small-en-v1.5 (384-dim) by default.
+    Model runs locally, no network calls required.
+    """
+
+    MODEL_NAME = "BAAI/bge-small-en-v1.5"
+    VECTOR_DIMENSIONS = 384
+
+    def __init__(self, vector_size: int = None):
+        """Initialize dense embedder (once per pod)."""
+        if self._initialized:
+            return
+
+        try:
+            self._model = TextEmbedding(self.MODEL_NAME)
+            self._initialized = True
+        except Exception as e:
+            raise SyncFailureError(f"Failed to load dense embedding model: {e}")
+
+    async def embed_many(self, texts: List[str], sync_context: SyncContext) -> List[List[float]]:
+        """Embed batch of texts using local FastEmbed model.
+
+        Returns exactly len(texts) vectors (384-dim).
+        Fastembed is synchronous, so run in thread pool.
+
+        Args:
+            texts: List of text strings to embed
+            sync_context: Sync context with logger
+
+        Returns:
+            List of 384-dimensional embedding vectors
+
+        Raises:
+            SyncFailureError: On any error
+        """
+        if not texts:
+            return []
+
+        # Split into sub-batches to allow heartbeats
+        MAX_TEXTS_PER_SUBBATCH = 100
+
+        if len(texts) > MAX_TEXTS_PER_SUBBATCH:
+            all_embeddings = []
+            for i in range(0, len(texts), MAX_TEXTS_PER_SUBBATCH):
+                sub_batch = texts[i : i + MAX_TEXTS_PER_SUBBATCH]
+                sub_embeddings = await self.embed_many(sub_batch, sync_context)
+                all_embeddings.extend(sub_embeddings)
+                await asyncio.sleep(0)
+            return all_embeddings
+
+        try:
+
+            def _embed_sync():
+                # Fastembed returns a generator, convert to list of lists (floats)
+                embeddings = [e.tolist() for e in self._model.embed(texts)]
+                if len(embeddings) != len(texts):
+                    raise ValueError(f"Got {len(embeddings)} embeddings for {len(texts)} texts")
+                return embeddings
+
+            return await run_in_thread_pool(_embed_sync)
+
+        except Exception as e:
+            sync_context.logger.error(f"Local dense embedding failed: {e}")
+            raise SyncFailureError(f"Local dense embedding failed: {e}")
 
 
 class SparseEmbedder(BaseEmbedder):
@@ -32,9 +100,7 @@ class SparseEmbedder(BaseEmbedder):
         except Exception as e:
             raise SyncFailureError(f"Failed to load sparse embedding model: {e}")
 
-    async def embed_many(
-        self, texts: List[str], sync_context: SyncContext = None
-    ) -> List[SparseEmbedding]:
+    async def embed_many(self, texts: List[str], sync_context: SyncContext = None) -> List[SparseEmbedding]:
         """Embed batch of texts for keyword search.
 
         Returns exactly len(texts) SparseEmbedding objects.

@@ -1,6 +1,7 @@
 """LLM provider implementations."""
 
 from ._base import BaseProvider
+from .anthropic import AnthropicProvider
 from .cerebras import CerebrasProvider
 from .cohere import CohereProvider
 from .groq import GroqProvider
@@ -18,6 +19,7 @@ __all__ = [
     "EmbeddingModelConfig",
     "RerankModelConfig",
     "ProviderModelSpec",
+    "AnthropicProvider",
     "CerebrasProvider",
     "CohereProvider",
     "GroqProvider",

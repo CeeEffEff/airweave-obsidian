@@ -58,18 +58,24 @@ class MistralConverter(BaseTextConverter):
         self._mistral_client = None
         self._mistral_initialized = False
 
-    def _ensure_mistral_client(self):
+    def _ensure_mistral_client(self) -> bool:
         """Ensure Mistral client is initialized (lazy initialization).
 
+        Returns:
+            bool: True if initialized/present, False if missing API key
+
         Raises:
-            SyncFailureError: If Mistral API key not configured or mistralai package not installed
+            SyncFailureError: If mistralai package not installed
         """
         if self._mistral_initialized:
-            return
+            return True
 
         # Require Mistral API key
         if not hasattr(settings, "MISTRAL_API_KEY") or not settings.MISTRAL_API_KEY:
-            raise SyncFailureError("MISTRAL_API_KEY required for document conversion")
+            logger.warning(
+                "MISTRAL_API_KEY not configured. Document conversion (PDF, DOCX, PPTX, images) will be skipped for this batch."
+            )
+            return False
 
         try:
             from mistralai import Mistral
@@ -77,6 +83,7 @@ class MistralConverter(BaseTextConverter):
             self._mistral_client = Mistral(api_key=settings.MISTRAL_API_KEY)
             self._mistral_initialized = True
             logger.debug("Mistral client initialized for document conversion")
+            return True
         except ImportError:
             raise SyncFailureError("mistralai package required but not installed")
 
@@ -94,13 +101,9 @@ class MistralConverter(BaseTextConverter):
         """
 
         @retry(
-            retry=retry_if_exception_type(
-                (TimeoutException, ReadTimeout, HTTPStatusError, Exception)
-            ),
+            retry=retry_if_exception_type((TimeoutException, ReadTimeout, HTTPStatusError, Exception)),
             stop=stop_after_attempt(MAX_RETRIES),
-            wait=wait_exponential(
-                multiplier=RETRY_MULTIPLIER, min=RETRY_MIN_WAIT, max=RETRY_MAX_WAIT
-            ),
+            wait=wait_exponential(multiplier=RETRY_MULTIPLIER, min=RETRY_MIN_WAIT, max=RETRY_MAX_WAIT),
             reraise=True,
         )
         async def _call():
@@ -119,7 +122,8 @@ class MistralConverter(BaseTextConverter):
             Dict mapping file_path -> markdown text content (None if failed)
         """
         # Ensure Mistral client is initialized before processing
-        self._ensure_mistral_client()
+        if not self._ensure_mistral_client():
+            return {path: None for path in file_paths}
 
         try:
             # Step 1: Prepare files (split large ones)
@@ -146,9 +150,7 @@ class MistralConverter(BaseTextConverter):
             upload_key_results = await self._download_batch_results(job_id, custom_id_to_upload_key)
 
             # Step 7: Combine chunks back to original files
-            final_results = await self._combine_chunk_results(
-                upload_key_results, file_chunks_map, file_paths
-            )
+            final_results = await self._combine_chunk_results(upload_key_results, file_chunks_map, file_paths)
 
             # Step 8: Cleanup
             await self._cleanup_mistral_files(upload_map, batch_file_id)
@@ -168,8 +170,7 @@ class MistralConverter(BaseTextConverter):
             # Check if this is an infrastructure failure
             error_msg = str(e).lower()
             is_infrastructure_failure = any(
-                keyword in error_msg
-                for keyword in ["timeout", "api", "network", "connection", "rate limit"]
+                keyword in error_msg for keyword in ["timeout", "api", "network", "connection", "rate limit"]
             )
 
             if is_infrastructure_failure:
@@ -215,16 +216,12 @@ class MistralConverter(BaseTextConverter):
                 else:
                     # Split into chunks
                     size_mb = file_size / 1_000_000
-                    logger.debug(
-                        f"Document {os.path.basename(path)} is {size_mb:.1f}MB, splitting..."
-                    )
+                    logger.debug(f"Document {os.path.basename(path)} is {size_mb:.1f}MB, splitting...")
                     chunks = await self._split_large_document(path, file_size, ext)
 
                     if not chunks:
                         size_mb = file_size / 1_000_000
-                        raise EntityProcessingError(
-                            f"Failed to split large document: {path} ({size_mb:.1f}MB)"
-                        )
+                        raise EntityProcessingError(f"Failed to split large document: {path} ({size_mb:.1f}MB)")
 
                     file_chunks_map[unique_key] = chunks
                     logger.debug(f"Split into {len(chunks)} chunks")
@@ -344,9 +341,7 @@ class MistralConverter(BaseTextConverter):
 
         # Check if chunk is small enough
         if chunk_size <= self.max_file_size:
-            logger.debug(
-                f"✓ PDF chunk pages {start_idx + 1}-{end_idx}: {chunk_size / 1_000_000:.1f}MB (OK)"
-            )
+            logger.debug(f"✓ PDF chunk pages {start_idx + 1}-{end_idx}: {chunk_size / 1_000_000:.1f}MB (OK)")
             return [temp_path]
 
         # Chunk too large - need to split
@@ -357,18 +352,14 @@ class MistralConverter(BaseTextConverter):
             limit_mb = self.max_file_size / 1_000_000
             page_mb = chunk_size / 1_000_000
             raise EntityProcessingError(
-                f"Single page {start_idx + 1} in PDF ({page_mb:.2f}MB) exceeds limit "
-                f"({limit_mb:.2f}MB) - cannot split further"
+                f"Single page {start_idx + 1} in PDF ({page_mb:.2f}MB) exceeds limit ({limit_mb:.2f}MB) - cannot split further"
             )
 
         # Split in half and recurse
         mid_idx = start_idx + (num_pages // 2)
 
         chunk_mb = chunk_size / 1_000_000
-        logger.debug(
-            f"✂️  PDF chunk pages {start_idx + 1}-{end_idx} too large ({chunk_mb:.1f}MB), "
-            f"splitting at page {mid_idx}"
-        )
+        logger.debug(f"✂️  PDF chunk pages {start_idx + 1}-{end_idx} too large ({chunk_mb:.1f}MB), splitting at page {mid_idx}")
 
         # Recursively process each half
         first_half = self._split_pages_recursive(reader, start_idx, mid_idx)
@@ -444,9 +435,7 @@ class MistralConverter(BaseTextConverter):
         chunk_size = os.path.getsize(temp_path)
 
         if chunk_size <= self.max_file_size:
-            logger.debug(
-                f"✓ DOCX chunk paragraphs {start + 1}-{end}: {chunk_size / 1_000_000:.1f}MB (OK)"
-            )
+            logger.debug(f"✓ DOCX chunk paragraphs {start + 1}-{end}: {chunk_size / 1_000_000:.1f}MB (OK)")
             return [temp_path]
 
         # Chunk too large - split
@@ -457,8 +446,7 @@ class MistralConverter(BaseTextConverter):
             limit_mb = self.max_file_size / 1_000_000
             chunk_mb = chunk_size / 1_000_000
             raise EntityProcessingError(
-                f"Single paragraph in DOCX ({chunk_mb:.2f}MB) exceeds limit "
-                f"({limit_mb:.2f}MB) - cannot split further"
+                f"Single paragraph in DOCX ({chunk_mb:.2f}MB) exceeds limit ({limit_mb:.2f}MB) - cannot split further"
             )
 
         # Split in half
@@ -535,9 +523,7 @@ class MistralConverter(BaseTextConverter):
         chunk_size = os.path.getsize(temp_path)
 
         if chunk_size <= self.max_file_size:
-            logger.debug(
-                f"✓ PPTX chunk slides {start + 1}-{end}: {chunk_size / 1_000_000:.1f}MB (OK)"
-            )
+            logger.debug(f"✓ PPTX chunk slides {start + 1}-{end}: {chunk_size / 1_000_000:.1f}MB (OK)")
             return [temp_path]
 
         # Too large - split
@@ -548,8 +534,7 @@ class MistralConverter(BaseTextConverter):
             limit_mb = self.max_file_size / 1_000_000
             slide_mb = chunk_size / 1_000_000
             raise EntityProcessingError(
-                f"Single slide in PPTX ({slide_mb:.2f}MB) exceeds limit "
-                f"({limit_mb:.2f}MB) - cannot split further"
+                f"Single slide in PPTX ({slide_mb:.2f}MB) exceeds limit ({limit_mb:.2f}MB) - cannot split further"
             )
 
         # Split in half
@@ -583,9 +568,7 @@ class MistralConverter(BaseTextConverter):
         try:
             from PIL import Image
         except ImportError:
-            raise SyncFailureError(
-                "Pillow package required for image compression but not installed"
-            )
+            raise SyncFailureError("Pillow package required for image compression but not installed")
 
         def _compress():
             img = Image.open(image_path)
@@ -643,17 +626,14 @@ class MistralConverter(BaseTextConverter):
             size_mb = file_size / 1_000_000
             limit_mb = self.max_file_size / 1_000_000
             raise EntityProcessingError(
-                f"Cannot compress {os.path.basename(image_path)} below {limit_mb:.2f}MB "
-                f"(original: {size_mb:.2f}MB)"
+                f"Cannot compress {os.path.basename(image_path)} below {limit_mb:.2f}MB (original: {size_mb:.2f}MB)"
             )
 
         return await run_in_thread_pool(_compress)
 
     # ==================== MISTRAL API CALLS (WITH RATE LIMITING) ====================
 
-    async def _upload_chunks_to_mistral(
-        self, file_chunks_map: Dict[str, List[str]]
-    ) -> Dict[str, dict]:
+    async def _upload_chunks_to_mistral(self, file_chunks_map: Dict[str, List[str]]) -> Dict[str, dict]:
         """Upload all chunk files to Mistral and get signed URLs.
 
         Args:
@@ -706,9 +686,7 @@ class MistralConverter(BaseTextConverter):
                     upload_key = f"{unique_key}__chunk_{chunk_path}"
                     failed_uploads.append((upload_key, chunk_path, str(e)))
 
-        await asyncio.gather(
-            *[_upload_one(uk, cp) for uk, cp in all_chunks], return_exceptions=True
-        )
+        await asyncio.gather(*[_upload_one(uk, cp) for uk, cp in all_chunks], return_exceptions=True)
 
         logger.debug(f"Uploaded {len(upload_map)} chunks successfully")
         return upload_map
@@ -818,9 +796,7 @@ class MistralConverter(BaseTextConverter):
 
             # Check status with retry + rate limiting
             try:
-                job = await self._mistral_api_call_with_retry(
-                    lambda: self._mistral_client.batch.jobs.get(job_id=job_id)
-                )
+                job = await self._mistral_api_call_with_retry(lambda: self._mistral_client.batch.jobs.get(job_id=job_id))
             except Exception as e:
                 raise EntityProcessingError(f"Failed to check batch job status: {e}")
 
@@ -855,9 +831,7 @@ class MistralConverter(BaseTextConverter):
         """
         try:
             # Get job with retry + rate limiting to get output file ID
-            job = await self._mistral_api_call_with_retry(
-                lambda: self._mistral_client.batch.jobs.get(job_id=job_id)
-            )
+            job = await self._mistral_api_call_with_retry(lambda: self._mistral_client.batch.jobs.get(job_id=job_id))
             if not hasattr(job, "output_file") or not job.output_file:
                 raise Exception("Batch job has no output file")
 
@@ -951,10 +925,7 @@ class MistralConverter(BaseTextConverter):
             if chunk_idx is None:
                 logger.warning(f"OCR returned empty markdown for {file_name}")
             else:
-                logger.warning(
-                    f"OCR returned empty markdown for chunk {chunk_idx}/{total_chunks} "
-                    f"of {file_name}"
-                )
+                logger.warning(f"OCR returned empty markdown for chunk {chunk_idx}/{total_chunks} of {file_name}")
 
     def _process_single_chunk_result(
         self,
@@ -967,10 +938,7 @@ class MistralConverter(BaseTextConverter):
         markdown = upload_key_results.get(upload_key)
 
         if markdown is None:
-            logger.error(
-                f"Conversion failed for {file_name}: Upload or OCR failed "
-                f"(check logs above for details)"
-            )
+            logger.error(f"Conversion failed for {file_name}: Upload or OCR failed (check logs above for details)")
             return None
 
         self._warn_if_empty_markdown(markdown, file_name)
@@ -990,10 +958,7 @@ class MistralConverter(BaseTextConverter):
             chunk_md = upload_key_results.get(upload_key)
 
             if chunk_md is None:
-                logger.error(
-                    f"Conversion failed for {file_name}: Chunk {idx}/{len(chunk_paths)} "
-                    f"upload or OCR failed"
-                )
+                logger.error(f"Conversion failed for {file_name}: Chunk {idx}/{len(chunk_paths)} upload or OCR failed")
                 return None
 
             self._warn_if_empty_markdown(chunk_md, file_name, idx, len(chunk_paths))
@@ -1069,9 +1034,7 @@ class MistralConverter(BaseTextConverter):
         async def _delete(file_id):
             try:
                 # Delete with retry + rate limiting (best effort)
-                await self._mistral_api_call_with_retry(
-                    lambda: self._mistral_client.files.delete(file_id=file_id)
-                )
+                await self._mistral_api_call_with_retry(lambda: self._mistral_client.files.delete(file_id=file_id))
             except Exception:
                 pass  # Best effort cleanup - don't fail if deletion fails
 

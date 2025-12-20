@@ -307,3 +307,13 @@ Airweave is released under the [MIT](LICENSE) license.
 - **[Discord](https://discord.com/invite/484HY9Ehxt)** - Get help and discuss features
 - **[GitHub Issues](https://github.com/airweave-ai/airweave/issues)** - Report bugs or request features
 - **[Twitter](https://x.com/airweave_ai)** - Follow for updates
+
+## 🛠️ Troubleshooting
+
+### Connecting to local services (Obsidian, etc.) in Docker
+If you are running Airweave via Docker but want to connect to a service running on your host machine (like the Obsidian Local REST API plugin), you cannot use `127.0.0.1` or `localhost`. These refer to the Docker container itself.
+
+Instead, use **`host.docker.internal`** as the host. For example:
+- **Obsidian API URL**: `https://host.docker.internal:3443/`
+
+*Note: This is already configured in the provided `docker-compose.yml` via `extra_hosts`.*

@@ -53,7 +53,7 @@ export class RedisSessionManager {
 
     constructor(redisUrl?: string) {
         this.redis = createClient({
-            url: redisUrl || process.env.REDIS_URL || 'redis://localhost:6379',
+            url: redisUrl || process.env.REDIS_URL || 'redis://localhost:6380',
             socket: {
                 reconnectStrategy: (retries) => {
                     if (retries > 10) {

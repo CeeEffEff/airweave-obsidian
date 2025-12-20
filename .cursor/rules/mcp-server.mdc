@@ -77,7 +77,7 @@ The Airweave MCP Server provides search capabilities for AI assistants through t
 - `AIRWEAVE_BASE_URL`: API base URL (default: production)
 - `PORT`: Server port (default: 8080)
 - `REDIS_HOST`: Redis server hostname (default: redis)
-- `REDIS_PORT`: Redis server port (default: 6379)
+- `REDIS_PORT`: Redis server port (default: 6380)
 - `REDIS_PASSWORD`: Redis authentication password
 - `REDIS_URL`: Complete Redis connection string
 
@@ -97,7 +97,7 @@ const localSessionCache = new Map<string, SessionWithTransport>();
 // Redis session manager for distributed storage
 const sessionManager = new RedisSessionManager({
     host: process.env.REDIS_HOST || 'redis',
-    port: parseInt(process.env.REDIS_PORT || '6379'),
+    port: parseInt(process.env.REDIS_PORT || '6380'),
     password: process.env.REDIS_PASSWORD
 });
 

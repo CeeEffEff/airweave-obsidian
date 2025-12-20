@@ -403,6 +403,15 @@ class OutlookMailConfig(SourceConfig):
         return value.replace("-", "/")
 
 
+class ObsidianConfig(SourceConfig):
+    """Obsidian configuration schema."""
+
+    include_tags: bool = Field(
+        default=True,
+        title="Include Tags",
+        description="Whether to include Obsidian tags in the synced metadata",
+    )
+
 class ExcelConfig(SourceConfig):
     """Microsoft Excel configuration schema."""
 

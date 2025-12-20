@@ -339,13 +339,25 @@ class SearchFactory:
 
     def _get_available_api_keys(self) -> Dict[str, Optional[str]]:
         """Get available API keys from settings."""
-        return {
+        keys = {
             "cerebras": getattr(settings, "CEREBRAS_API_KEY", None),
             "groq": getattr(settings, "GROQ_API_KEY", None),
             "openai": getattr(settings, "OPENAI_API_KEY", None),
             "cohere": getattr(settings, "COHERE_API_KEY", None),
             "anthropic": getattr(settings, "ANTHROPIC_API_KEY", None),
         }
+
+        # Fallback to CLI for anthropic if no key provided
+        if not keys["anthropic"] and self._is_claude_cli_available():
+            keys["anthropic"] = "cli"
+
+        return keys
+
+    def _is_claude_cli_available(self) -> bool:
+        """Check if 'claude' command is available in system PATH."""
+        import shutil
+
+        return shutil.which("claude") is not None
 
     def _create_provider_for_each_operation(
         self,

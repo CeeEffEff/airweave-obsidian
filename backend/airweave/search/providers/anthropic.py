@@ -11,6 +11,9 @@ try:
 except ImportError:
     AsyncAnthropic = None
 
+import asyncio
+import json
+
 from pydantic import BaseModel
 from tiktoken import Encoding
 
@@ -31,15 +34,19 @@ class AnthropicProvider(BaseProvider):
         """Initialize Anthropic provider with model specs from defaults.yml."""
         super().__init__(api_key, model_spec, ctx)
 
-        if AsyncAnthropic is None:
-            raise ImportError("Anthropic package not installed. Install with: pip install anthropic")
+        self.use_cli = api_key == "cli"
+        self.client = None
 
-        try:
-            self.client = AsyncAnthropic(api_key=api_key)
-        except Exception as e:
-            raise RuntimeError(f"Failed to initialize Anthropic client: {e}") from e
+        if not self.use_cli:
+            if AsyncAnthropic is None:
+                raise ImportError("Anthropic package not installed. Install with: pip install anthropic")
 
-        self.ctx.logger.debug(f"[AnthropicProvider] Initialized with model spec: {model_spec}")
+            try:
+                self.client = AsyncAnthropic(api_key=api_key)
+            except Exception as e:
+                raise RuntimeError(f"Failed to initialize Anthropic client: {e}") from e
+
+        self.ctx.logger.debug(f"[AnthropicProvider] Initialized (use_cli={self.use_cli}) with model spec: {model_spec}")
 
         self.llm_tokenizer: Optional[Encoding] = None
         self.rerank_tokenizer: Optional[Encoding] = None
@@ -53,12 +60,15 @@ class AnthropicProvider(BaseProvider):
             self.rerank_tokenizer = self._load_tokenizer(model_spec.rerank_model.tokenizer, "rerank")
 
     async def generate(self, messages: List[Dict[str, str]]) -> str:
-        """Generate text completion using Anthropic."""
+        """Generate text completion using Anthropic (SDK or CLI)."""
         if not self.model_spec.llm_model:
             raise RuntimeError("LLM model not configured for Anthropic provider")
 
         if not messages:
             raise ValueError("Cannot generate completion with empty messages")
+
+        if self.use_cli:
+            return await self._generate_cli(messages)
 
         # Convert OpenAI-style messages to Anthropic-style
         system_prompt = ""
@@ -85,8 +95,13 @@ class AnthropicProvider(BaseProvider):
 
         return content
 
+    async def _generate_cli(self, messages: List[Dict[str, str]]) -> str:
+        """Generate text completion using Claude Code CLI."""
+        prompt = self._format_messages_for_cli(messages)
+        return await self._run_claude_cli(prompt)
+
     async def structured_output(self, messages: List[Dict[str, str]], schema: type[BaseModel]) -> BaseModel:
-        """Generate structured output using Anthropic Tool Use."""
+        """Generate structured output using Anthropic Tool Use (SDK) or CLI."""
         if not self.model_spec.llm_model:
             raise RuntimeError("LLM model not configured for Anthropic provider")
 
@@ -95,6 +110,9 @@ class AnthropicProvider(BaseProvider):
 
         if not schema:
             raise ValueError("Schema is required for structured output")
+
+        if self.use_cli:
+            return await self._structured_output_cli(messages, schema)
 
         # Convert OpenAI-style messages to Anthropic-style
         system_prompt = ""
@@ -136,6 +154,72 @@ class AnthropicProvider(BaseProvider):
             raise ProviderError(f"Failed to parse Anthropic structured output: {e}") from e
 
         return parsed
+
+    async def _structured_output_cli(self, messages: List[Dict[str, str]], schema: type[BaseModel]) -> BaseModel:
+        """Generate structured output using Claude Code CLI."""
+        prompt = self._format_messages_for_cli(messages)
+        return await self._run_claude_cli(prompt, schema=schema)
+
+    async def _run_claude_cli(self, prompt: str, schema: Optional[type[BaseModel]] = None) -> Any:
+        """Run the claude CLI command and return the output."""
+        # Use simpler model name if it's the new 4.5 version which might not be supported by CLI yet
+        model_name = self.model_spec.llm_model.name
+        if "4-5" in model_name:
+            model_name = "sonnet"  # Fallback to general 'sonnet' alias
+
+        cmd = [
+            "claude",
+            "-p",
+            prompt,
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--dangerously-skip-permissions",
+            "--model",
+            model_name,
+        ]
+
+        if schema:
+            cmd.extend(["--output-format", "json"])
+            cmd.extend(["--json-schema", json.dumps(schema.model_json_schema())])
+
+        self.ctx.logger.debug(f"[AnthropicProvider] Running CLI command: {' '.join(cmd)}")
+
+        try:
+            proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+
+            stdout, stderr = await proc.communicate()
+
+            if proc.returncode != 0:
+                error_msg = stderr.decode().strip()
+                raise ProviderError(f"Claude Code CLI failed with exit code {proc.returncode}: {error_msg}")
+
+            output = stdout.decode().strip()
+
+            if schema:
+                data = json.loads(output)
+                # Claude Code JSON output wraps the result in structured_output
+                structured = data.get("structured_output")
+                if structured is None:
+                    # Some versions might return it directly or under a different key
+                    # based on the schema name, but experiment showed 'structured_output'
+                    raise ProviderError("Claude Code did not return 'structured_output' in JSON response")
+                return schema.model_validate(structured)
+
+            return output
+        except Exception as e:
+            if isinstance(e, ProviderError):
+                raise
+            raise ProviderError(f"Failed to execute Claude Code CLI: {e}")
+
+    def _format_messages_for_cli(self, messages: List[Dict[str, str]]) -> str:
+        """Flatten messages into a single prompt string."""
+        formatted = []
+        for msg in messages:
+            role = msg["role"].upper()
+            content = msg["content"]
+            formatted.append(f"{role}: {content}")
+        return "\n\n".join(formatted)
 
     async def embed(self, texts: List[str]) -> List[List[float]]:
         """Not supported by Anthropic."""

@@ -55,23 +55,19 @@ class SourceConnectionService:
         # Format: minute hour day_of_month month day_of_week
         # e.g., "30 14 * * *" = run at 14:30 every day
         cron_schedule = f"{minute} {hour} * * *"
-        ctx.logger.info(
-            f"No cron schedule provided, defaulting to daily at {hour:02d}:{minute:02d} UTC"
-        )
+        ctx.logger.info(f"No cron schedule provided, defaulting to daily at {hour:02d}:{minute:02d} UTC")
         return cron_schedule
 
     def _get_default_continuous_cron_schedule(self, ctx: ApiContext) -> str:
         """Get default cron schedule for continuous sources.
 
         Returns:
-            A cron expression for 5-minute intervals.
+            A cron expression for hourly intervals.
         """
-        ctx.logger.info("Continuous source defaulting to 5-minute schedule")
-        return "*/5 * * * *"
+        ctx.logger.info("Continuous source defaulting to hourly schedule")
+        return "0 * * * *"
 
-    def _determine_schedule_for_source(
-        self, obj_in: Any, source: schemas.Source, ctx: ApiContext
-    ) -> Optional[str]:
+    def _determine_schedule_for_source(self, obj_in: Any, source: schemas.Source, ctx: ApiContext) -> Optional[str]:
         """Determine the appropriate schedule based on source type and input.
 
         Args:
@@ -101,9 +97,7 @@ class SourceConnectionService:
             # For regular sources, default to daily
             return self._get_default_daily_cron_schedule(ctx)
 
-    def _validate_cron_schedule_for_source(
-        self, cron_schedule: str, source: schemas.Source, ctx: ApiContext
-    ) -> None:
+    def _validate_cron_schedule_for_source(self, cron_schedule: str, source: schemas.Source, ctx: ApiContext) -> None:
         """Validate CRON schedule based on source capabilities.
 
         Args:
@@ -143,8 +137,7 @@ class SourceConnectionService:
                     )
                 # For continuous sources, sub-hourly is allowed
                 ctx.logger.info(
-                    f"Source '{source.short_name}' supports continuous syncs, "
-                    f"allowing minute-level schedule: {cron_schedule}"
+                    f"Source '{source.short_name}' supports continuous syncs, allowing minute-level schedule: {cron_schedule}"
                 )
                 return
 
@@ -157,8 +150,7 @@ class SourceConnectionService:
                     f"Minimum schedule interval is 1 hour (e.g., '0 * * * *' for hourly).",
                 )
             ctx.logger.info(
-                f"Source '{source.short_name}' supports continuous syncs, "
-                f"allowing every-minute schedule: {cron_schedule}"
+                f"Source '{source.short_name}' supports continuous syncs, allowing every-minute schedule: {cron_schedule}"
             )
 
         # All other patterns (including "0 * * * *" for hourly) are allowed
@@ -205,8 +197,7 @@ class SourceConnectionService:
                         template_configs = config_class.extract_template_configs(validated_config)
 
                         ctx.logger.info(
-                            f"✅ Validated template configs for {source.short_name}: "
-                            f"{list(template_configs.keys())}"
+                            f"✅ Validated template configs for {source.short_name}: {list(template_configs.keys())}"
                         )
                     except ValueError as e:
                         raise HTTPException(status_code=422, detail=str(e))
@@ -227,9 +218,7 @@ class SourceConnectionService:
     - Clean separation of concerns
     """
 
-    def _determine_auth_method(
-        self, obj_in: SourceConnectionCreate, source_class: type[BaseSource]
-    ) -> AuthenticationMethod:
+    def _determine_auth_method(self, obj_in: SourceConnectionCreate, source_class: type[BaseSource]) -> AuthenticationMethod:
         """Determine authentication method from the nested authentication object.
 
         Args:
@@ -321,8 +310,7 @@ class SourceConnectionService:
             if obj_in.sync_immediately:
                 raise HTTPException(
                     status_code=400,
-                    detail="OAuth connections cannot use sync_immediately. "
-                    "Sync will start after authentication.",
+                    detail="OAuth connections cannot use sync_immediately. Sync will start after authentication.",
                 )
 
         # Route based on auth method
@@ -487,9 +475,7 @@ class SourceConnectionService:
                         status_code=400,
                         detail="Credentials can only be updated for direct authentication",
                     )
-                await self._update_auth_fields(
-                    uow.session, source_conn, update_data["credentials"], ctx, uow
-                )
+                await self._update_auth_fields(uow.session, source_conn, update_data["credentials"], ctx, uow)
                 del update_data["credentials"]
 
             # Update source connection
@@ -527,9 +513,7 @@ class SourceConnectionService:
             # Get the latest running job for this source connection
             latest_job = await crud.sync_job.get_latest_by_sync_id(db, sync_id=source_conn.sync_id)
             if latest_job and latest_job.status in [SyncJobStatus.PENDING, SyncJobStatus.RUNNING]:
-                ctx.logger.info(
-                    f"Cancelling job {latest_job.id} for source connection {id} before deletion"
-                )
+                ctx.logger.info(f"Cancelling job {latest_job.id} for source connection {id} before deletion")
                 try:
                     # Cancel the job through the normal cancellation flow
                     await self.cancel_job(
@@ -571,17 +555,11 @@ class SourceConnectionService:
 
         # Extract credentials from nested authentication
         if not obj_in.authentication or not isinstance(obj_in.authentication, DirectAuthentication):
-            raise HTTPException(
-                status_code=400, detail="Direct authentication requires credentials"
-            )
+            raise HTTPException(status_code=400, detail="Direct authentication requires credentials")
 
         # Validate credentials
-        validated_auth = await self._validate_auth_fields(
-            db, obj_in.short_name, obj_in.authentication.credentials, ctx
-        )
-        validated_config = await self._validate_config_fields(
-            db, obj_in.short_name, obj_in.config, ctx
-        )
+        validated_auth = await self._validate_auth_fields(db, obj_in.short_name, obj_in.authentication.credentials, ctx)
+        validated_config = await self._validate_config_fields(db, obj_in.short_name, obj_in.config, ctx)
 
         # Validate credentials with source
         await self._validate_direct_auth(db, source, validated_auth, validated_config, ctx)
@@ -602,18 +580,14 @@ class SourceConnectionService:
             await uow.session.flush()
 
             # Create connection
-            connection = await self._create_connection(
-                uow.session, obj_in.name, source, credential.id, ctx, uow
-            )
+            connection = await self._create_connection(uow.session, obj_in.name, source, credential.id, ctx, uow)
 
             await uow.session.flush()
 
             connection_schema = schemas.Connection.model_validate(connection, from_attributes=True)
 
             # Handle sync creation with schedule
-            sync_id, sync, sync_job = await self._handle_sync_creation(
-                uow, obj_in, source, connection.id, collection.id, ctx
-            )
+            sync_id, sync, sync_job = await self._handle_sync_creation(uow, obj_in, source, connection.id, collection.id, ctx)
 
             # Create source connection
             source_conn = await self._create_source_connection(
@@ -638,9 +612,7 @@ class SourceConnectionService:
                 sync_schema,
                 sync_job_schema,
                 collection_schema,
-            ) = await self._prepare_sync_schemas_for_workflow(
-                uow, sync, sync_job, collection, obj_in
-            )
+            ) = await self._prepare_sync_schemas_for_workflow(uow, sync, sync_job, collection, obj_in)
 
             await uow.commit()
             await uow.session.refresh(source_conn)
@@ -651,9 +623,7 @@ class SourceConnectionService:
         # Trigger sync if requested
         if sync_job and obj_in.sync_immediately:
             # Get the Connection object for the workflow
-            await self._trigger_sync_workflow(
-                db, connection_schema, sync_schema, sync_job_schema, collection_schema, ctx
-            )
+            await self._trigger_sync_workflow(db, connection_schema, sync_schema, sync_job_schema, collection_schema, ctx)
 
         return response
 
@@ -685,9 +655,7 @@ class SourceConnectionService:
         source = await self._get_and_validate_source(db, obj_in.short_name)
 
         # Validate config
-        validated_config = await self._validate_config_fields(
-            db, obj_in.short_name, obj_in.config, ctx
-        )
+        validated_config = await self._validate_config_fields(db, obj_in.short_name, obj_in.config, ctx)
 
         import secrets
 
@@ -799,9 +767,7 @@ class SourceConnectionService:
         oauth_auth = None
         if obj_in.authentication is not None:
             if not isinstance(obj_in.authentication, OAuthBrowserAuthentication):
-                raise HTTPException(
-                    status_code=400, detail="Invalid authentication type for OAuth browser"
-                )
+                raise HTTPException(status_code=400, detail="Invalid authentication type for OAuth browser")
             oauth_auth = obj_in.authentication
         else:
             # Create default OAuth browser authentication
@@ -817,14 +783,10 @@ class SourceConnectionService:
                 )
 
         # Validate config
-        validated_config = await self._validate_config_fields(
-            db, obj_in.short_name, obj_in.config, ctx
-        )
+        validated_config = await self._validate_config_fields(db, obj_in.short_name, obj_in.config, ctx)
 
         # Validate and extract template config fields for OAuth flow
-        template_configs = await self._validate_and_extract_template_configs(
-            db, source, validated_config, ctx
-        )
+        template_configs = await self._validate_and_extract_template_configs(db, source, validated_config, ctx)
 
         # Generate OAuth URL
         oauth_settings = await integration_settings.get_by_short_name(source.short_name)
@@ -856,9 +818,7 @@ class SourceConnectionService:
         oauth2_overrides = {}
         if code_verifier:
             oauth2_overrides["code_verifier"] = code_verifier
-            ctx.logger.debug(
-                f"Generated PKCE challenge for {source.short_name} (code_verifier stored)"
-            )
+            ctx.logger.debug(f"Generated PKCE challenge for {source.short_name} (code_verifier stored)")
 
         async with UnitOfWork(db) as uow:
             # Create shell source connection
@@ -919,12 +879,8 @@ class SourceConnectionService:
         source = await self._get_and_validate_source(db, obj_in.short_name)
 
         # Extract token from nested authentication
-        if not obj_in.authentication or not isinstance(
-            obj_in.authentication, OAuthTokenAuthentication
-        ):
-            raise HTTPException(
-                status_code=400, detail="OAuth token authentication requires an access token"
-            )
+        if not obj_in.authentication or not isinstance(obj_in.authentication, OAuthTokenAuthentication):
+            raise HTTPException(status_code=400, detail="OAuth token authentication requires an access token")
 
         # Build OAuth credentials
         oauth_creds = {
@@ -936,14 +892,10 @@ class SourceConnectionService:
             oauth_creds["expires_at"] = obj_in.authentication.expires_at.isoformat()
 
         # Validate config
-        validated_config = await self._validate_config_fields(
-            db, obj_in.short_name, obj_in.config, ctx
-        )
+        validated_config = await self._validate_config_fields(db, obj_in.short_name, obj_in.config, ctx)
 
         # Validate token
-        await self._validate_oauth_token(
-            db, source, obj_in.authentication.access_token, validated_config, ctx
-        )
+        await self._validate_oauth_token(db, source, obj_in.authentication.access_token, validated_config, ctx)
 
         async with UnitOfWork(db) as uow:
             # Get collection
@@ -961,16 +913,12 @@ class SourceConnectionService:
             await uow.session.flush()
 
             # Create connection
-            connection = await self._create_connection(
-                uow.session, obj_in.name, source, credential.id, ctx, uow
-            )
+            connection = await self._create_connection(uow.session, obj_in.name, source, credential.id, ctx, uow)
             await uow.session.flush()
             connection_schema = schemas.Connection.model_validate(connection, from_attributes=True)
 
             # Handle sync creation with schedule
-            sync_id, sync, sync_job = await self._handle_sync_creation(
-                uow, obj_in, source, connection.id, collection.id, ctx
-            )
+            sync_id, sync, sync_job = await self._handle_sync_creation(uow, obj_in, source, connection.id, collection.id, ctx)
 
             # Create source connection
             source_conn = await self._create_source_connection(
@@ -995,9 +943,7 @@ class SourceConnectionService:
                 sync_schema,
                 sync_job_schema,
                 collection_schema,
-            ) = await self._prepare_sync_schemas_for_workflow(
-                uow, sync, sync_job, collection, obj_in
-            )
+            ) = await self._prepare_sync_schemas_for_workflow(uow, sync, sync_job, collection, obj_in)
 
             await uow.commit()
             await uow.session.refresh(source_conn)
@@ -1007,9 +953,7 @@ class SourceConnectionService:
 
         # Trigger sync if requested
         if sync_job and obj_in.sync_immediately:
-            await self._trigger_sync_workflow(
-                db, connection_schema, sync_schema, sync_job_schema, collection_schema, ctx
-            )
+            await self._trigger_sync_workflow(db, connection_schema, sync_schema, sync_job_schema, collection_schema, ctx)
 
         return response
 
@@ -1028,20 +972,14 @@ class SourceConnectionService:
         from airweave.schemas.source_connection import OAuthBrowserAuthentication
 
         # Verify consumer credentials are present
-        if not obj_in.authentication or not isinstance(
-            obj_in.authentication, OAuthBrowserAuthentication
-        ):
+        if not obj_in.authentication or not isinstance(obj_in.authentication, OAuthBrowserAuthentication):
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    "OAuth1 BYOC requires OAuth browser authentication with consumer credentials"
-                ),
+                detail=("OAuth1 BYOC requires OAuth browser authentication with consumer credentials"),
             )
 
         if not obj_in.authentication.consumer_key or not obj_in.authentication.consumer_secret:
-            raise HTTPException(
-                status_code=400, detail="OAuth1 BYOC requires consumer_key and consumer_secret"
-            )
+            raise HTTPException(status_code=400, detail="OAuth1 BYOC requires consumer_key and consumer_secret")
 
         # Delegate to OAuth1 browser flow with custom consumer credentials
         return await self._create_with_oauth1_browser(
@@ -1068,24 +1006,18 @@ class SourceConnectionService:
         from airweave.schemas.source_connection import OAuthBrowserAuthentication
 
         # Verify client credentials are present
-        if not obj_in.authentication or not isinstance(
-            obj_in.authentication, OAuthBrowserAuthentication
-        ):
+        if not obj_in.authentication or not isinstance(obj_in.authentication, OAuthBrowserAuthentication):
             raise HTTPException(
                 status_code=400,
                 detail="OAuth2 BYOC requires OAuth browser authentication with client credentials",
             )
 
         if not obj_in.authentication.client_id or not obj_in.authentication.client_secret:
-            raise HTTPException(
-                status_code=400, detail="OAuth2 BYOC requires client_id and client_secret"
-            )
+            raise HTTPException(status_code=400, detail="OAuth2 BYOC requires client_id and client_secret")
 
         # Use the OAuth2 browser flow with custom client credentials
         # The oauth2_browser handler already supports custom client_id via oauth_auth parameter
-        return await self._create_with_oauth2_browser(
-            db, obj_in=obj_in, oauth_settings=oauth_settings, ctx=ctx
-        )
+        return await self._create_with_oauth2_browser(db, obj_in=obj_in, oauth_settings=oauth_settings, ctx=ctx)
 
     async def _create_with_auth_provider(
         self,
@@ -1099,9 +1031,7 @@ class SourceConnectionService:
         source = await self._get_and_validate_source(db, obj_in.short_name)
 
         # Extract provider info from nested authentication
-        if not obj_in.authentication or not isinstance(
-            obj_in.authentication, AuthProviderAuthentication
-        ):
+        if not obj_in.authentication or not isinstance(obj_in.authentication, AuthProviderAuthentication):
             raise HTTPException(
                 status_code=400,
                 detail="Auth provider authentication requires provider configuration",
@@ -1118,9 +1048,7 @@ class SourceConnectionService:
             )
 
         # Validate that the source supports this auth provider
-        supported_providers = auth_provider_service.get_supported_providers_for_source(
-            obj_in.short_name
-        )
+        supported_providers = auth_provider_service.get_supported_providers_for_source(obj_in.short_name)
         if auth_provider_conn.short_name not in supported_providers:
             raise HTTPException(
                 status_code=400,
@@ -1139,24 +1067,18 @@ class SourceConnectionService:
             )
 
         # Validate source config
-        validated_config = await self._validate_config_fields(
-            db, obj_in.short_name, obj_in.config, ctx
-        )
+        validated_config = await self._validate_config_fields(db, obj_in.short_name, obj_in.config, ctx)
 
         async with UnitOfWork(db) as uow:
             # Get collection
             collection = await self._get_collection(uow.session, obj_in.readable_collection_id, ctx)
 
             # Create connection (no credential - auth provider handles it)
-            connection = await self._create_connection(
-                uow.session, obj_in.name, source, None, ctx, uow
-            )
+            connection = await self._create_connection(uow.session, obj_in.name, source, None, ctx, uow)
             await uow.session.flush()
 
             # Handle sync creation with schedule
-            sync_id, sync, sync_job = await self._handle_sync_creation(
-                uow, obj_in, source, connection.id, collection.id, ctx
-            )
+            sync_id, sync, sync_job = await self._handle_sync_creation(uow, obj_in, source, connection.id, collection.id, ctx)
 
             # Create source connection
             source_conn = await self._create_source_connection(
@@ -1183,9 +1105,7 @@ class SourceConnectionService:
                 sync_schema,
                 sync_job_schema,
                 collection_schema,
-            ) = await self._prepare_sync_schemas_for_workflow(
-                uow, sync, sync_job, collection, obj_in
-            )
+            ) = await self._prepare_sync_schemas_for_workflow(uow, sync, sync_job, collection, obj_in)
 
             await uow.commit()
             await uow.session.refresh(source_conn)
@@ -1196,14 +1116,10 @@ class SourceConnectionService:
         # Trigger sync if requested
         if sync_job and obj_in.sync_immediately:
             # Get the Connection object for the workflow
-            connection_schema = (
-                await source_connection_helpers.get_connection_for_source_connection(
-                    db=db, source_connection=source_conn, ctx=ctx
-                )
+            connection_schema = await source_connection_helpers.get_connection_for_source_connection(
+                db=db, source_connection=source_conn, ctx=ctx
             )
-            await self._trigger_sync_workflow(
-                db, connection_schema, sync_schema, sync_job_schema, collection_schema, ctx
-            )
+            await self._trigger_sync_workflow(db, connection_schema, sync_schema, sync_job_schema, collection_schema, ctx)
 
         return response
 
@@ -1343,17 +1259,13 @@ class SourceConnectionService:
 
             # Check if connection_id exists (might be None for OAuth flows)
             if not source_conn.connection_id:
-                ctx.logger.warning(
-                    f"Cannot create schedule for SC {source_conn.id} without connection_id"
-                )
+                ctx.logger.warning(f"Cannot create schedule for SC {source_conn.id} without connection_id")
                 # Skip schedule creation for connections without connection_id
                 del update_data["schedule"]
                 return
 
             # Get the collection
-            collection = await self._get_collection(
-                uow.session, source_conn.readable_collection_id, ctx
-            )
+            collection = await self._get_collection(uow.session, source_conn.readable_collection_id, ctx)
 
             # Create a new sync with the schedule
             sync, _ = await self._create_sync_without_schedule(
@@ -1519,14 +1431,10 @@ class SourceConnectionService:
             )
 
         # Run through Temporal
-        collection = await crud.collection.get_by_readable_id(
-            db, readable_id=source_conn.readable_collection_id, ctx=ctx
-        )
+        collection = await crud.collection.get_by_readable_id(db, readable_id=source_conn.readable_collection_id, ctx=ctx)
 
         collection_schema = schemas.Collection.model_validate(collection, from_attributes=True)
-        source_connection_schema = await self._build_source_connection_response(
-            db, source_conn, ctx
-        )
+        source_connection_schema = await self._build_source_connection_response(db, source_conn, ctx)
 
         # Get the actual Connection object (not SourceConnection!)
         connection_schema = await source_connection_helpers.get_connection_for_source_connection(
@@ -1534,9 +1442,7 @@ class SourceConnectionService:
         )
 
         # Trigger sync through Temporal only
-        sync, sync_job = await sync_service.trigger_sync_run(
-            db, sync_id=source_conn.sync_id, ctx=ctx
-        )
+        sync, sync_job = await sync_service.trigger_sync_run(db, sync_id=source_conn.sync_id, ctx=ctx)
 
         await temporal_service.run_source_connection_workflow(
             sync=sync,
@@ -1567,9 +1473,7 @@ class SourceConnectionService:
         if not source_conn.sync_id:
             return []
 
-        sync_jobs = await sync_service.list_sync_jobs(
-            db, ctx=ctx, sync_id=source_conn.sync_id, limit=limit
-        )
+        sync_jobs = await sync_service.list_sync_jobs(db, ctx=ctx, sync_id=source_conn.sync_id, limit=limit)
 
         return [self._sync_job_to_source_connection_job(job, source_conn.id) for job in sync_jobs]
 
@@ -1601,15 +1505,11 @@ class SourceConnectionService:
             raise HTTPException(status_code=404, detail="Sync job not found")
 
         if sync_job.sync_id != source_conn.sync_id:
-            raise HTTPException(
-                status_code=400, detail="Sync job does not belong to this source connection"
-            )
+            raise HTTPException(status_code=400, detail="Sync job does not belong to this source connection")
 
         # Check if job is in a cancellable state
         if sync_job.status not in [SyncJobStatus.PENDING, SyncJobStatus.RUNNING]:
-            raise HTTPException(
-                status_code=400, detail=f"Cannot cancel job in {sync_job.status} state"
-            )
+            raise HTTPException(status_code=400, detail=f"Cannot cancel job in {sync_job.status} state")
 
         # Set transitional status to CANCELLING immediately
         from airweave.core.sync_job_service import sync_job_service
@@ -1625,19 +1525,13 @@ class SourceConnectionService:
 
         if not cancel_result["success"]:
             # Actual Temporal connectivity/availability error - revert status
-            fallback_status = (
-                SyncJobStatus.RUNNING
-                if sync_job.status == SyncJobStatus.RUNNING
-                else SyncJobStatus.PENDING
-            )
+            fallback_status = SyncJobStatus.RUNNING if sync_job.status == SyncJobStatus.RUNNING else SyncJobStatus.PENDING
             await sync_job_service.update_status(
                 sync_job_id=job_id,
                 status=fallback_status,
                 ctx=ctx,
             )
-            raise HTTPException(
-                status_code=502, detail="Failed to request cancellation from Temporal"
-            )
+            raise HTTPException(status_code=502, detail="Failed to request cancellation from Temporal")
 
         # If workflow wasn't found, mark job as CANCELLED directly since there's nothing running
         if not cancel_result["workflow_found"]:
@@ -1680,21 +1574,15 @@ class SourceConnectionService:
             Completed source connection with authentication details
         """
         # Find init session by oauth_token (stored in overrides during authorization)
-        init_session = await connection_init_session.get_by_oauth_token_no_auth(
-            db, oauth_token=oauth_token
-        )
+        init_session = await connection_init_session.get_by_oauth_token_no_auth(db, oauth_token=oauth_token)
         if not init_session:
             raise HTTPException(
                 status_code=404,
-                detail=(
-                    "OAuth1 session not found or expired. Request token may have been used already."
-                ),
+                detail=("OAuth1 session not found or expired. Request token may have been used already."),
             )
 
         if init_session.status != ConnectionInitStatus.PENDING:
-            raise HTTPException(
-                status_code=400, detail=f"OAuth session already {init_session.status}"
-            )
+            raise HTTPException(status_code=400, detail=f"OAuth session already {init_session.status}")
 
         # Reconstruct ApiContext from session data
         ctx = await self._reconstruct_context_from_session(db, init_session)
@@ -1728,9 +1616,7 @@ class SourceConnectionService:
         )
 
         # Complete OAuth1 connection
-        source_conn = await self._complete_oauth1_connection(
-            db, source_conn_shell, init_session, token_response, ctx
-        )
+        source_conn = await self._complete_oauth1_connection(db, source_conn_shell, init_session, token_response, ctx)
 
         return await self._finalize_oauth_callback(db, source_conn, ctx)
 
@@ -1757,9 +1643,7 @@ class SourceConnectionService:
             raise HTTPException(status_code=404, detail="OAuth2 session not found or expired")
 
         if init_session.status != ConnectionInitStatus.PENDING:
-            raise HTTPException(
-                status_code=400, detail=f"OAuth session already {init_session.status}"
-            )
+            raise HTTPException(status_code=400, detail=f"OAuth session already {init_session.status}")
 
         # Reconstruct ApiContext from session data
         ctx = await self._reconstruct_context_from_session(db, init_session)
@@ -1772,9 +1656,7 @@ class SourceConnectionService:
             raise HTTPException(status_code=404, detail="Source connection shell not found")
 
         # Exchange code for token
-        token_response = await self._exchange_oauth2_code(
-            init_session.short_name, code, init_session.overrides, ctx
-        )
+        token_response = await self._exchange_oauth2_code(init_session.short_name, code, init_session.overrides, ctx)
 
         # Validate OAuth2 token
         await self._validate_oauth_token(
@@ -1786,9 +1668,7 @@ class SourceConnectionService:
         )
 
         # Complete OAuth2 connection
-        source_conn = await self._complete_oauth2_connection(
-            db, source_conn_shell, init_session, token_response, ctx
-        )
+        source_conn = await self._complete_oauth2_connection(db, source_conn_shell, init_session, token_response, ctx)
 
         return await self._finalize_oauth_callback(db, source_conn, ctx)
 
@@ -1831,12 +1711,8 @@ class SourceConnectionService:
                             db, readable_id=source_conn.readable_collection_id, ctx=ctx
                         )
                         if collection:
-                            collection_schema = schemas.Collection.model_validate(
-                                collection, from_attributes=True
-                            )
-                            sync_job_schema = schemas.SyncJob.model_validate(
-                                sync_job, from_attributes=True
-                            )
+                            collection_schema = schemas.Collection.model_validate(collection, from_attributes=True)
+                            sync_job_schema = schemas.SyncJob.model_validate(sync_job, from_attributes=True)
                             sync_schema = schemas.Sync.model_validate(sync, from_attributes=True)
 
                             # Get the Connection object (not SourceConnection)
@@ -1867,9 +1743,7 @@ class SourceConnectionService:
     _create_integration_credential = source_connection_helpers.create_integration_credential
     _create_connection = source_connection_helpers.create_connection
     _get_collection = source_connection_helpers.get_collection
-    _get_connection_for_source_connection = (
-        source_connection_helpers.get_connection_for_source_connection
-    )
+    _get_connection_for_source_connection = source_connection_helpers.get_connection_for_source_connection
     _create_sync = source_connection_helpers.create_sync
     _create_sync_without_schedule = source_connection_helpers.create_sync_without_schedule
     _create_source_connection = source_connection_helpers.create_source_connection

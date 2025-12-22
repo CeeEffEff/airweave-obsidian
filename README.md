@@ -310,9 +310,10 @@ For deployments handling large document sets (e.g., 7.5MB+ single files or high-
 Key features include:
 - **Recursive Semantic Splitting**: Automatically handles large documents by recursively splitting them to maintain low memory overhead.
 - **Temporal Heartbeats**: Integrated progress reporting to prevent workflow timeouts during intensive embedding tasks.
+- **Async Model Loading**: Non-blocking initialization of chunking and embedding models to prevent event loop bottlenecks.
 - **Sync Cleanup**: Automated identification and termination of stuck sync jobs with proper database reconciliation.
 
-Detailed technical information and operational guides can be found in the [Stability Handover Document](doc/HANDOVER_STABILITY_FIXES.md).
+Detailed technical information and operational guides can be found in the [Stability Handover Document](doc/HANDOVER_STABILITY_FIXES.md) and [Sync Timeout Fixes](doc/SYNC_TIMEOUT_FIXES_2025_12_22.md).
 
 ## 🔗 Connect
 

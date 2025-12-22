@@ -265,6 +265,17 @@ if [ "$BACKEND_HEALTHY" = false ]; then
   echo "  - Platform sync errors"
 fi
 
+# Auto-bootstrap Obsidian if API is healthy
+if [ "$BACKEND_HEALTHY" = true ]; then
+  echo ""
+  echo "Running bootstrap_obsidian.py to ensure default collection and source..."
+  # Source .env to get OBSIDIAN_API_KEY if not already exported
+  if [ -f .env ]; then
+    set -a; source .env; set +a
+  fi
+  python3 scripts/bootstrap_obsidian.py || echo "⚠️  Bootstrap script failed (non-critical)"
+fi
+
 # Check if frontend needs to be started manually (only if we started it)
 if [ "$USE_FRONTEND" = true ]; then
   FRONTEND_STATUS=$(${CONTAINER_CMD} inspect airweave-frontend --format='{{.State.Status}}' 2>/dev/null || true)

@@ -167,6 +167,8 @@ class ObsidianSource(BaseSource):
                 self.logger.info(f"Syncing {len(files_to_sync)} notes from Obsidian vault.")
 
                 # 2. Fetch content for each note concurrently
+                # Heartbeat during recursive listing/fetching to keep job alive
+                await self.heartbeat()
                 async for entity in self.process_entities_concurrent(
                     items=files_to_sync,
                     worker=self._fetch_note_worker,
@@ -187,6 +189,8 @@ class ObsidianSource(BaseSource):
         self, client: httpx.AsyncClient, headers: Dict[str, str], modified_after: Optional[datetime], path: str = ""
     ) -> List[str]:
         """Recursively list all .md files in the vault."""
+        # Heartbeat at the start of listing a directory
+        await self.heartbeat()
         files_to_sync = []
         # Normalize path to avoid double slashes and ensure no leading slash
         path = path.replace("//", "/").lstrip("/")

@@ -12,6 +12,7 @@ This document outlines the critical fixes implemented to stabilize the Obsidian 
 
 - **Recursive Splitting**: Implemented a recursive splitting strategy in `SemanticChunker`. If a block exceeds 30,000 characters, it is split into sentences and re-evaluated. This prevents the worker from attempting to embed massive single strings that lead to 9GB+ memory spikes.
 - **Heartbeat Management**: Integrated `sync_context.progress.heartbeat()` and `asyncio.sleep(0)` into the chunking and embedding loops. This ensures Temporal is notified of activity even during long-running sub-processes, preventing "stuck job" cancellations.
+- **Obsidian Connector Heartbeats**: Added explicit `await self.heartbeat()` calls during the recursive vault listing and note fetching phases. This prevents sync jobs from timing out during initial discovery of large Obsidian vaults.
 
 ### B. Obsidian Connector Robustness
 
@@ -22,6 +23,7 @@ This document outlines the critical fixes implemented to stabilize the Obsidian 
 
 - **SyncJobService Bug**: Identified that `SyncJobStatus.CANCELLED` was missing from the terminal timestamp logic.
 - **The Fix**: Updated `SyncJobService._build_timestamp_update_data` to ensure `completed_at` is set for `CANCELLED` states. This allows the Frontend to recognize that a job has finished and stop displaying it as "Syncing."
+- **SyncProgress Finalization Persistence**: Fixed a bug where the final status (COMPLETED/FAILED) was not being saved to the Redis progress snapshot. `SyncProgress.finalize` now correctly updates the `status` field before the final publish, ensuring the UI accurately reflects the terminal state.
 
 ## 3. Infrastructure Improvements
 
@@ -55,4 +57,4 @@ docker stats airweave-temporal-worker
 ## 5. Ongoing Recommendations
 
 - **Model Selection**: Continue using the optimized `minishlab/potion-base-8M` model for local tasks to avoid the 401/403 errors seen with larger HuggingFace gated models.
-- **Batch Sizes**: Keep `SUB_BATCH_SIZE=1` for the semantic chunker to maintain consistent memory overhead.
+- **Batch Sizes**: Configurable via `Settings`. Use `SYNC_BATCH_SIZE=64` for general tasks and `SYNC_HASH_BATCH_SIZE=10` for concurrent file reads. `EMBEDDER_SUBBATCH_SIZE=100` is recommended for local FastEmbed stability.

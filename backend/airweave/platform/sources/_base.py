@@ -41,6 +41,7 @@ class BaseSource:
         self._token_manager: Optional[Any] = None  # Store token manager for OAuth sources
         self._http_client_factory: Optional[Callable] = None  # Factory for creating HTTP clients
         self._file_downloader: Optional[Any] = None  # File download service
+        self._progress: Optional[Any] = None  # Store progress for heartbeats
         # Optional sync identifiers for multi-tenant scoped helpers
         self._organization_id: Optional[str] = None
         self._source_connection_id: Optional[str] = None
@@ -56,6 +57,19 @@ class BaseSource:
     def set_logger(self, logger) -> None:
         """Set a contextual logger for this source."""
         self._logger = logger
+
+    def set_progress(self, progress) -> None:
+        """Set the progress tracker for this source."""
+        self._progress = progress
+
+    async def heartbeat(self) -> None:
+        """Send a heartbeat to keep the sync job alive.
+
+        Should be called during long-running operations that don't produce
+        incremental item progress (e.g., initial listing of entities).
+        """
+        if self._progress and hasattr(self._progress, "heartbeat"):
+            await self._progress.heartbeat()
 
     def set_sync_identifiers(self, organization_id: str, source_connection_id: str) -> None:
         """Set sync-scoped identifiers for this source instance.
@@ -159,10 +173,7 @@ class BaseSource:
         """Get all supported authentication methods."""
         # Always include BYOC if OAUTH_BROWSER is supported
         methods = list(cls._auth_methods)
-        if (
-            AuthenticationMethod.OAUTH_BROWSER in methods
-            and AuthenticationMethod.OAUTH_BYOC not in methods
-        ):
+        if AuthenticationMethod.OAUTH_BROWSER in methods and AuthenticationMethod.OAUTH_BYOC not in methods:
             methods.append(AuthenticationMethod.OAUTH_BYOC)
         return methods
 
@@ -211,9 +222,7 @@ class BaseSource:
 
     @classmethod
     @abstractmethod
-    async def create(
-        cls, credentials: Optional[Any] = None, config: Optional[Dict[str, Any]] = None
-    ) -> "BaseSource":
+    async def create(cls, credentials: Optional[Any] = None, config: Optional[Dict[str, Any]] = None) -> "BaseSource":
         """Create a new source instance.
 
         Args:
@@ -254,12 +263,9 @@ class BaseSource:
             NotImplementedError: If source does not support federated search
         """
         if not getattr(self.__class__, "_federated_search", False):
-            raise NotImplementedError(
-                f"Source {self.__class__.__name__} does not support federated search"
-            )
+            raise NotImplementedError(f"Source {self.__class__.__name__} does not support federated search")
         raise NotImplementedError(
-            f"Source {self.__class__.__name__} has federated_search=True but "
-            "search() method is not implemented"
+            f"Source {self.__class__.__name__} has federated_search=True but search() method is not implemented"
         )
 
     def clean_content_for_embedding(self, content: str) -> str:
@@ -390,9 +396,7 @@ class BaseSource:
                     )
                     # Handle unauthorized by refreshing once
                     if resp.status_code == 401:
-                        self.logger.info(
-                            "Introspection unauthorized (401); attempting token refresh."
-                        )
+                        self.logger.info("Introspection unauthorized (401); attempting token refresh.")
                         new_token = await self.refresh_on_unauthorized()
                         if new_token:
                             data["token"] = new_token
@@ -424,10 +428,7 @@ class BaseSource:
                     # on non-standard servers.
                     peek = _is_jwt_unexpired(token)
                     if peek is True:
-                        self.logger.debug(
-                            "Token appears unexpired by JWT payload, "
-                            "but introspection returned inactive."
-                        )
+                        self.logger.debug("Token appears unexpired by JWT payload, but introspection returned inactive.")
                     else:
                         self.logger.warning("Token reported inactive by introspection.")
                     # Fall through to optional ping if provided
@@ -449,9 +450,7 @@ class BaseSource:
             self.logger.debug("Validated via JWT 'exp' claim peek.")
             return peek
 
-        self.logger.warning(
-            "OAuth2 validation inconclusive: no endpoints provided and token format is opaque."
-        )
+        self.logger.warning("OAuth2 validation inconclusive: no endpoints provided and token format is opaque.")
         return False
 
     # ------------------------------
@@ -491,14 +490,10 @@ class BaseSource:
 
         try:
             if preserve_order:
-                async for ent in self._drain_results_preserve_order(
-                    results, tasks, total_workers, stop_on_error, sentinel
-                ):
+                async for ent in self._drain_results_preserve_order(results, tasks, total_workers, stop_on_error, sentinel):
                     yield ent
             else:
-                async for ent in self._drain_results_unordered(
-                    results, tasks, total_workers, stop_on_error, sentinel
-                ):
+                async for ent in self._drain_results_unordered(results, tasks, total_workers, stop_on_error, sentinel):
                     yield ent
         finally:
             # Ensure all tasks are cleaned up even if consumer stops early

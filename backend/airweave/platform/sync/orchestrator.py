@@ -46,16 +46,18 @@ class SyncOrchestrator:
         self.sync_context = sync_context
 
         # Knobs read from context - use explicit defaults instead of getattr
-        self.should_batch: bool = (
-            sync_context.should_batch if hasattr(sync_context, "should_batch") else True
-        )
+        from airweave.core.config import settings
+
+        self.should_batch: bool = sync_context.should_batch if hasattr(sync_context, "should_batch") else True
         self.batch_size: int = (
-            sync_context.batch_size if hasattr(sync_context, "batch_size") else 64
+            sync_context.batch_size
+            if hasattr(sync_context, "batch_size") and sync_context.batch_size is not None
+            else settings.SYNC_BATCH_SIZE
         )
         self.max_batch_latency_ms: int = (
             sync_context.max_batch_latency_ms
-            if hasattr(sync_context, "max_batch_latency_ms")
-            else 200
+            if hasattr(sync_context, "max_batch_latency_ms") and sync_context.max_batch_latency_ms is not None
+            else settings.SYNC_MAX_BATCH_LATENCY_MS
         )
 
     async def run(self) -> schemas.Sync:
@@ -147,9 +149,7 @@ class SyncOrchestrator:
                 self.sync_context.logger.info("Flushing guard rail usage data...")
                 await self.sync_context.guard_rail.flush_all()
             except Exception as flush_error:
-                self.sync_context.logger.error(
-                    f"Failed to flush guard rail usage: {flush_error}", exc_info=True
-                )
+                self.sync_context.logger.error(f"Failed to flush guard rail usage: {flush_error}", exc_info=True)
 
             # Always cleanup temp files to prevent pod eviction
             # Note: This runs in finally block, so it executes even if sync failed
@@ -203,15 +203,11 @@ class SyncOrchestrator:
                 try:
                     await self.sync_context.guard_rail.is_allowed(ActionType.ENTITIES)
                 except (UsageLimitExceededException, PaymentRequiredException) as guard_error:
-                    self.sync_context.logger.error(
-                        f"Guard rail check failed: {type(guard_error).__name__}: {str(guard_error)}"
-                    )
+                    self.sync_context.logger.error(f"Guard rail check failed: {type(guard_error).__name__}: {str(guard_error)}")
                     stream_error = guard_error
                     # Flush any buffered work so we don't drop it
                     if batch_buffer:
-                        pending_tasks = await self._submit_batch_and_trim(
-                            batch_buffer, pending_tasks
-                        )
+                        pending_tasks = await self._submit_batch_and_trim(batch_buffer, pending_tasks)
                         batch_buffer = []
                         flush_deadline = None
                     break
@@ -221,9 +217,7 @@ class SyncOrchestrator:
 
                 # Set a latency-based flush deadline on first element
                 if flush_deadline is None and self.max_batch_latency_ms > 0:
-                    flush_deadline = (
-                        asyncio.get_running_loop().time() + self.max_batch_latency_ms / 1000.0
-                    )
+                    flush_deadline = asyncio.get_running_loop().time() + self.max_batch_latency_ms / 1000.0
 
                 # Size-based flush
                 if len(batch_buffer) >= self.batch_size:
@@ -233,10 +227,7 @@ class SyncOrchestrator:
                     continue
 
                 # Time-based flush (checked when new items arrive)
-                if (
-                    flush_deadline is not None
-                    and asyncio.get_running_loop().time() >= flush_deadline
-                ):
+                if flush_deadline is not None and asyncio.get_running_loop().time() >= flush_deadline:
                     pending_tasks = await self._submit_batch_and_trim(batch_buffer, pending_tasks)
                     batch_buffer = []
                     flush_deadline = None
@@ -287,9 +278,7 @@ class SyncOrchestrator:
 
         return pending_tasks
 
-    async def _check_completed_tasks_fail_fast(
-        self, pending_tasks: set[asyncio.Task]
-    ) -> set[asyncio.Task]:
+    async def _check_completed_tasks_fail_fast(self, pending_tasks: set[asyncio.Task]) -> set[asyncio.Task]:
         """Check any completed tasks and fail immediately on sync errors.
 
         This provides fail-fast behavior - we don't wait for all tasks to finish
@@ -341,9 +330,7 @@ class SyncOrchestrator:
                     raise exc
                 else:
                     # Unexpected error - also fail sync
-                    self.sync_context.logger.error(
-                        f"Unexpected error in task: {exc}", exc_info=True
-                    )
+                    self.sync_context.logger.error(f"Unexpected error in task: {exc}", exc_info=True)
                     raise exc
 
         return entity_failures
@@ -353,9 +340,7 @@ class SyncOrchestrator:
 
         Waits for at least one task to complete when we hit max parallelism.
         """
-        completed, pending_tasks = await asyncio.wait(
-            pending_tasks, return_when=asyncio.FIRST_COMPLETED
-        )
+        completed, pending_tasks = await asyncio.wait(pending_tasks, return_when=asyncio.FIRST_COMPLETED)
 
         # Check errors using shared logic
         entity_failures = self._check_task_errors(completed)
@@ -363,18 +348,14 @@ class SyncOrchestrator:
         # Increment skipped count for entity failures
         if entity_failures:
             await self.sync_context.progress.increment("skipped", len(entity_failures))
-            self.sync_context.logger.info(
-                f"Skipped {len(entity_failures)} entities due to processing errors"
-            )
+            self.sync_context.logger.info(f"Skipped {len(entity_failures)} entities due to processing errors")
 
         return pending_tasks
 
     async def _wait_for_remaining_tasks(self, pending_tasks: set[asyncio.Task]) -> None:
         """Wait for all remaining tasks to complete and handle exceptions."""
         if pending_tasks:
-            self.sync_context.logger.debug(
-                f"Waiting for {len(pending_tasks)} remaining tasks to complete"
-            )
+            self.sync_context.logger.debug(f"Waiting for {len(pending_tasks)} remaining tasks to complete")
             done, _ = await asyncio.wait(pending_tasks)
 
             # Check errors using shared logic
@@ -383,9 +364,7 @@ class SyncOrchestrator:
             # Increment skipped count for entity failures
             if entity_failures:
                 await self.sync_context.progress.increment("skipped", len(entity_failures))
-                self.sync_context.logger.info(
-                    f"Skipped {len(entity_failures)} entities due to processing errors"
-                )
+                self.sync_context.logger.info(f"Skipped {len(entity_failures)} entities due to processing errors")
 
     async def _finalize_stream_and_tasks(
         self,
@@ -394,17 +373,16 @@ class SyncOrchestrator:
         pending_tasks: set[asyncio.Task],
     ) -> None:
         """Finalize ONLY the stream and pending tasks."""
-        # 1. Stop or cancel the stream based on error type
-        if isinstance(stream_error, asyncio.CancelledError):
+        # 1. Stop or cancel the stream based on error presence
+        # If any error occurred (not just CancelledError), cancel the stream to stop producer immediately
+        if stream_error:
             await stream.cancel()
         else:
             await stream.stop()
 
         # 2. Cancel pending tasks if there was an error
         if stream_error:
-            self.sync_context.logger.info(
-                f"Cancelling {len(pending_tasks)} pending tasks due to error..."
-            )
+            self.sync_context.logger.info(f"Cancelling {len(pending_tasks)} pending tasks due to error...")
             for task in pending_tasks:
                 task.cancel()
 
@@ -414,53 +392,37 @@ class SyncOrchestrator:
     async def _cleanup_orphaned_entities_if_needed(self) -> None:
         """Cleanup orphaned entities based on sync type."""
         has_cursor_data = bool(
-            hasattr(self.sync_context, "cursor")
-            and self.sync_context.cursor
-            and self.sync_context.cursor.cursor_data
+            hasattr(self.sync_context, "cursor") and self.sync_context.cursor and self.sync_context.cursor.cursor_data
         )
 
         # Check if source supports continuous/incremental sync
-        source_supports_continuous = getattr(
-            self.sync_context.source, "_supports_continuous", False
-        )
+        source_supports_continuous = getattr(self.sync_context.source, "_supports_continuous", False)
 
         # Cleanup should run if:
         # 1. Forced full sync (daily cleanup schedule), OR
         # 2. First sync (no cursor data), OR
         # 3. Source doesn't support incremental sync (every sync is a full sync)
-        should_cleanup = (
-            self.sync_context.force_full_sync
-            or not has_cursor_data
-            or not source_supports_continuous
-        )
+        should_cleanup = self.sync_context.force_full_sync or not has_cursor_data or not source_supports_continuous
 
         if should_cleanup:
             if self.sync_context.force_full_sync:
                 self.sync_context.logger.info(
-                    "🧹 Starting orphaned entity cleanup phase (FORCED FULL SYNC - "
-                    "daily cleanup schedule)."
+                    "🧹 Starting orphaned entity cleanup phase (FORCED FULL SYNC - daily cleanup schedule)."
                 )
             elif not source_supports_continuous:
                 self.sync_context.logger.info(
-                    "🧹 Starting orphaned entity cleanup phase (full sync - "
-                    "source doesn't support incremental sync)"
+                    "🧹 Starting orphaned entity cleanup phase (full sync - source doesn't support incremental sync)"
                 )
             else:
-                self.sync_context.logger.info(
-                    "🧹 Starting orphaned entity cleanup phase (first sync - no cursor data)"
-                )
+                self.sync_context.logger.info("🧹 Starting orphaned entity cleanup phase (first sync - no cursor data)")
             await self.entity_pipeline.cleanup_orphaned_entities(self.sync_context)
-        elif (
-            has_cursor_data and not self.sync_context.force_full_sync and source_supports_continuous
-        ):
+        elif has_cursor_data and not self.sync_context.force_full_sync and source_supports_continuous:
             self.sync_context.logger.info(
                 "⏩ Skipping orphaned entity cleanup for INCREMENTAL sync "
                 "(cursor data exists, only changed entities are processed)"
             )
 
-    async def _finalize_progress_and_trackers(
-        self, status: SyncJobStatus, error: Optional[str] = None
-    ) -> None:
+    async def _finalize_progress_and_trackers(self, status: SyncJobStatus, error: Optional[str] = None) -> None:
         """Finalize progress tracking and entity state tracker.
 
         Args:
@@ -498,9 +460,7 @@ class SyncOrchestrator:
 
         if stats:
             # Total operations (for operational metrics)
-            entities_processed = (
-                stats.inserted + stats.updated + stats.deleted + stats.kept + stats.skipped
-            )
+            entities_processed = stats.inserted + stats.updated + stats.deleted + stats.kept + stats.skipped
             # Actual entities synced (for billing/usage tracking)
             entities_synced = stats.inserted + stats.updated
 
@@ -510,9 +470,7 @@ class SyncOrchestrator:
             and hasattr(self.sync_context.sync_job, "started_at")
             and self.sync_context.sync_job.started_at is not None
         ):
-            duration_ms = int(
-                (utc_now_naive() - self.sync_context.sync_job.started_at).total_seconds() * 1000
-            )
+            duration_ms = int((utc_now_naive() - self.sync_context.sync_job.started_at).total_seconds() * 1000)
 
         business_events.track_sync_completed(
             ctx=self.sync_context.ctx,
@@ -523,17 +481,14 @@ class SyncOrchestrator:
             duration_ms=duration_ms,
         )
 
-        self.sync_context.logger.info(
-            f"Completed sync job {self.sync_context.sync_job.id} successfully. Stats: {stats}"
-        )
+        self.sync_context.logger.info(f"Completed sync job {self.sync_context.sync_job.id} successfully. Stats: {stats}")
 
     async def _save_cursor_data(self) -> None:
         """Save cursor data to database if it exists."""
         if not hasattr(self.sync_context, "cursor") or not self.sync_context.cursor.cursor_data:
             if self.sync_context.force_full_sync:
                 self.sync_context.logger.info(
-                    "📝 No cursor data to save from forced "
-                    "full sync (source may not support cursor tracking)"
+                    "📝 No cursor data to save from forced full sync (source may not support cursor tracking)"
                 )
             return
 
@@ -548,13 +503,10 @@ class SyncOrchestrator:
                 )
                 if self.sync_context.force_full_sync:
                     self.sync_context.logger.info(
-                        f"💾 Saved cursor data from"
-                        f"forced full sync for sync {self.sync_context.sync.id}"
+                        f"💾 Saved cursor data fromforced full sync for sync {self.sync_context.sync.id}"
                     )
                 else:
-                    self.sync_context.logger.info(
-                        f"💾 Saved cursor data for sync {self.sync_context.sync.id}"
-                    )
+                    self.sync_context.logger.info(f"💾 Saved cursor data for sync {self.sync_context.sync.id}")
         except Exception as e:
             self.sync_context.logger.error(
                 f"Failed to save cursor data for sync {self.sync_context.sync.id}: {e}",
@@ -564,9 +516,7 @@ class SyncOrchestrator:
     async def _handle_sync_failure(self, error: Exception) -> None:
         """Handle sync failure by updating job status with error details."""
         error_message = get_error_message(error)
-        self.sync_context.logger.error(
-            f"Sync job {self.sync_context.sync_job.id} failed: {error_message}", exc_info=True
-        )
+        self.sync_context.logger.error(f"Sync job {self.sync_context.sync_job.id} failed: {error_message}", exc_info=True)
 
         stats = getattr(self.sync_context.progress, "stats", None)
 
@@ -583,14 +533,10 @@ class SyncOrchestrator:
         if not self.sync_context.sync_job.started_at:
             # This can happen if failure occurs during _start_sync before
             # the job status is updated with started_at
-            self.sync_context.logger.warning(
-                "sync_job.started_at is None - failure occurred very early"
-            )
+            self.sync_context.logger.warning("sync_job.started_at is None - failure occurred very early")
             duration_ms = 0
         else:
-            duration_ms = int(
-                (utc_now_naive() - self.sync_context.sync_job.started_at).total_seconds() * 1000
-            )
+            duration_ms = int((utc_now_naive() - self.sync_context.sync_job.started_at).total_seconds() * 1000)
 
         business_events.track_sync_failed(
             ctx=self.sync_context.ctx,
@@ -622,14 +568,10 @@ class SyncOrchestrator:
         if not self.sync_context.sync_job.started_at:
             # This can happen if cancellation occurs during _start_sync before
             # the job status is updated with started_at
-            self.sync_context.logger.warning(
-                "sync_job.started_at is None - cancellation occurred very early"
-            )
+            self.sync_context.logger.warning("sync_job.started_at is None - cancellation occurred very early")
             duration_ms = 0
         else:
-            duration_ms = int(
-                (utc_now_naive() - self.sync_context.sync_job.started_at).total_seconds() * 1000
-            )
+            duration_ms = int((utc_now_naive() - self.sync_context.sync_job.started_at).total_seconds() * 1000)
 
         business_events.track_sync_cancelled(
             ctx=self.sync_context.ctx,

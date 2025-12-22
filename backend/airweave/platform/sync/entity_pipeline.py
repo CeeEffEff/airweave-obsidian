@@ -448,8 +448,10 @@ class EntityPipeline:
         if not entities:
             return
 
-        # Semaphore to limit concurrent file reads (10 at a time)
-        semaphore = asyncio.Semaphore(10)
+        # Semaphore to limit concurrent file reads
+        from airweave.core.config import settings
+
+        semaphore = asyncio.Semaphore(settings.SYNC_HASH_BATCH_SIZE)
 
         async def _compute_with_semaphore(
             entity: BaseEntity,

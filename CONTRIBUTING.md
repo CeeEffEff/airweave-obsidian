@@ -133,6 +133,7 @@ A complete source integration consists of:
    - Implement authentication and API communication
    - Create entity generators for each resource type
    - Handle pagination, error retries, and file processing if needed
+   - **Important**: Any long-running or blocking initialization (like model loading) must be asynchronous. See [Sync Timeout Fixes](doc/SYNC_TIMEOUT_FIXES_2025_12_22.md) for the async loading pattern.
 
 ### Pull Request Process
 

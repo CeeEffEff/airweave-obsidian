@@ -10,10 +10,10 @@ def DenseEmbedder(vector_size: int = None):
     """Factory for dense embedders.
 
     Returns:
-        OpenAIDenseEmbedder if vector_size is 1536/3072 AND OPENAI_API_KEY is present.
+        OpenAIDenseEmbedder if DEFAULT_DENSE_EMBEDDER is "openai" (and API key present).
         FastDenseEmbedder otherwise (local fallback).
     """
-    if vector_size in [1536, 3072] and settings.OPENAI_API_KEY:
+    if settings.DEFAULT_DENSE_EMBEDDER == "openai" and settings.OPENAI_API_KEY and vector_size in [1536, 3072]:
         return OpenAIDenseEmbedder(vector_size=vector_size)
 
     # Default to local FastEmbed (384-dim)

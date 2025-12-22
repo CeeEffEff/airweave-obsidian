@@ -38,8 +38,7 @@ async def _run_sync_task(
         # Check if this is the specific "Source connection record not found" error
         if "Source connection record not found" in str(e) or "Connection not found" in str(e):
             ctx.logger.info(
-                f"🧹 Source connection for sync {sync.id} not found. "
-                f"Resource was likely deleted during workflow execution."
+                f"🧹 Source connection for sync {sync.id} not found. Resource was likely deleted during workflow execution."
             )
             # Re-raise. Custom exception types don't serialize cleanly, so we use a string marker.
             raise Exception("ORPHANED_SYNC: Source connection record not found") from e
@@ -254,9 +253,7 @@ async def mark_sync_job_cancelled_activity(
         except Exception:
             failed_at = None
 
-    ctx.logger.debug(
-        f"[WORKFLOW] Marking sync job {sync_job_id} as CANCELLED (pre-activity): {reason or ''}"
-    )
+    ctx.logger.debug(f"[WORKFLOW] Marking sync job {sync_job_id} as CANCELLED (pre-activity): {reason or ''}")
 
     try:
         await sync_job_service.update_status(
@@ -326,10 +323,7 @@ async def create_sync_job_activity(
         try:
             _ = await crud.sync.get(db=db, id=UUID(sync_id), ctx=ctx, with_connections=False)
         except NotFoundException as e:
-            ctx.logger.info(
-                f"🧹 Could not verify sync {sync_id} exists: {e}. "
-                f"Marking as orphaned to trigger cleanup."
-            )
+            ctx.logger.info(f"🧹 Could not verify sync {sync_id} exists: {e}. Marking as orphaned to trigger cleanup.")
             return {"_orphaned": True, "sync_id": sync_id, "reason": f"Sync lookup error: {e}"}
 
         # Check if there's already a running/cancellable sync job for this sync
@@ -383,30 +377,18 @@ async def create_sync_job_activity(
                         )
 
                         if not still_running:
-                            ctx.logger.info(
-                                f"✅ Running jobs completed. "
-                                f"Proceeding with cleanup sync for {sync_id}"
-                            )
+                            ctx.logger.info(f"✅ Running jobs completed. Proceeding with cleanup sync for {sync_id}")
                             break
                 else:
                     # Timeout reached
                     ctx.logger.error(
-                        f"❌ Timeout waiting for running jobs to complete for sync {sync_id}. "
-                        f"Skipping cleanup sync."
+                        f"❌ Timeout waiting for running jobs to complete for sync {sync_id}. Skipping cleanup sync."
                     )
-                    raise Exception(
-                        f"Timeout waiting for running jobs to complete after {max_wait_time}s"
-                    )
+                    raise Exception(f"Timeout waiting for running jobs to complete after {max_wait_time}s")
             else:
                 # For regular incremental syncs, skip if job is running
-                ctx.logger.warning(
-                    f"Sync {sync_id} already has {len(running_jobs)} running jobs. "
-                    f"Skipping new job creation."
-                )
-                raise Exception(
-                    f"Sync {sync_id} already has a running job. "
-                    f"Skipping this scheduled run to avoid conflicts."
-                )
+                ctx.logger.warning(f"Sync {sync_id} already has {len(running_jobs)} running jobs. Skipping new job creation.")
+                raise Exception(f"Sync {sync_id} already has a running job. Skipping this scheduled run to avoid conflicts.")
 
         # Create the new sync job
         sync_job_in = schemas.SyncJobCreate(sync_id=UUID(sync_id))
@@ -459,8 +441,8 @@ async def cleanup_stuck_sync_jobs_activity() -> None:
 
     # Calculate cutoff times
     now = utc_now_naive()
-    cancelling_pending_cutoff = now - timedelta(minutes=3)
-    running_cutoff = now - timedelta(minutes=5)
+    cancelling_pending_cutoff = now - timedelta(minutes=10)
+    running_cutoff = now - timedelta(minutes=30)
 
     stuck_job_count = 0
     cancelled_count = 0
@@ -474,26 +456,23 @@ async def cleanup_stuck_sync_jobs_activity() -> None:
             from airweave import crud
             from airweave.core.redis_client import redis_client
 
-            # Query 1: Find CANCELLING/PENDING jobs stuck for > 3 minutes
+            # Query 1: Find CANCELLING/PENDING jobs stuck for > 10 minutes
             cancelling_pending_jobs = await crud.sync_job.get_stuck_jobs_by_status(
                 db=db,
                 status=[SyncJobStatus.CANCELLING.value, SyncJobStatus.PENDING.value],
                 modified_before=cancelling_pending_cutoff,
             )
 
-            logger.info(
-                f"Found {len(cancelling_pending_jobs)} CANCELLING/PENDING jobs "
-                f"stuck for > 3 minutes"
-            )
+            logger.info(f"Found {len(cancelling_pending_jobs)} CANCELLING/PENDING jobs stuck for > 10 minutes")
 
-            # Query 2: Find RUNNING jobs > 5 minutes old
+            # Query 2: Find RUNNING jobs > 30 minutes old
             running_jobs = await crud.sync_job.get_stuck_jobs_by_status(
                 db=db,
                 status=[SyncJobStatus.RUNNING.value],
                 started_before=running_cutoff,
             )
 
-            logger.info(f"Found {len(running_jobs)} RUNNING jobs that started > 5 minutes ago")
+            logger.info(f"Found {len(running_jobs)} RUNNING jobs that started > 30 minutes ago")
 
             # Check which RUNNING jobs have no recent activity (via Redis snapshot)
             stuck_running_jobs = []
@@ -513,9 +492,7 @@ async def cleanup_stuck_sync_jobs_activity() -> None:
 
                     if not last_update_str:
                         # Old snapshot without timestamp - fall back to DB check
-                        latest_entity_time = await crud.entity.get_latest_entity_time_for_job(
-                            db=db, sync_job_id=job.id
-                        )
+                        latest_entity_time = await crud.entity.get_latest_entity_time_for_job(db=db, sync_job_id=job.id)
                         if latest_entity_time is None or latest_entity_time < running_cutoff:
                             stuck_running_jobs.append(job)
                         continue
@@ -540,25 +517,18 @@ async def cleanup_stuck_sync_jobs_activity() -> None:
                         )
                         stuck_running_jobs.append(job)
                         logger.info(
-                            f"Job {job_id_str} last activity at {last_update} "
-                            f"({total_ops} total ops) - marking as stuck"
+                            f"Job {job_id_str} last activity at {last_update} ({total_ops} total ops) - marking as stuck"
                         )
                     else:
                         logger.debug(f"Job {job_id_str} active at {last_update} - healthy")
 
                 except Exception as e:
-                    logger.warning(
-                        f"Error checking job {job_id_str}: {e}, falling back to DB check"
-                    )
-                    latest_entity_time = await crud.entity.get_latest_entity_time_for_job(
-                        db=db, sync_job_id=job.id
-                    )
+                    logger.warning(f"Error checking job {job_id_str}: {e}, falling back to DB check")
+                    latest_entity_time = await crud.entity.get_latest_entity_time_for_job(db=db, sync_job_id=job.id)
                     if latest_entity_time is None or latest_entity_time < running_cutoff:
                         stuck_running_jobs.append(job)
 
-            logger.info(
-                f"Found {len(stuck_running_jobs)} RUNNING jobs with no activity in last 5 minutes"
-            )
+            logger.info(f"Found {len(stuck_running_jobs)} RUNNING jobs with no activity in last 5 minutes")
 
             # Combine all stuck jobs
             all_stuck_jobs = cancelling_pending_jobs + stuck_running_jobs
@@ -576,10 +546,7 @@ async def cleanup_stuck_sync_jobs_activity() -> None:
                 sync_id = str(job.sync_id)
                 org_id = str(job.organization_id)
 
-                logger.info(
-                    f"Attempting to cancel stuck job {job_id} "
-                    f"(status: {job.status}, sync: {sync_id}, org: {org_id})"
-                )
+                logger.info(f"Attempting to cancel stuck job {job_id} (status: {job.status}, sync: {sync_id}, org: {org_id})")
 
                 # Create a system-level API context for this organization
                 # Fetch the organization using CRUD layer
@@ -613,9 +580,7 @@ async def cleanup_stuck_sync_jobs_activity() -> None:
                     cancel_success = await temporal_service.cancel_sync_job_workflow(job_id, ctx)
 
                     if cancel_success:
-                        logger.info(
-                            f"Successfully requested Temporal cancellation for job {job_id}"
-                        )
+                        logger.info(f"Successfully requested Temporal cancellation for job {job_id}")
                         # Give Temporal a moment to process the cancellation
                         await asyncio.sleep(2)
 
@@ -638,8 +603,7 @@ async def cleanup_stuck_sync_jobs_activity() -> None:
 
         # Log summary
         logger.info(
-            f"Cleanup complete. Processed {stuck_job_count} stuck jobs: "
-            f"{cancelled_count} cancelled, {failed_count} failed"
+            f"Cleanup complete. Processed {stuck_job_count} stuck jobs: {cancelled_count} cancelled, {failed_count} failed"
         )
 
     except Exception as e:

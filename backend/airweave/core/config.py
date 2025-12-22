@@ -60,6 +60,13 @@ class Settings(BaseSettings):
         STRIPE_TEAM_MONTHLY: str = ""
         STRIPE_ENTERPRISE_MONTHLY: str = ""
 
+        # Sync configuration
+        SYNC_BATCH_SIZE (int): The default batch size for micro-batching.
+        SYNC_MAX_BATCH_LATENCY_MS (int): The default max latency for micro-batching.
+        DEFAULT_DENSE_EMBEDDER (str): The default dense embedder type ("openai" or "fastembed").
+        SYNC_HASH_BATCH_SIZE (int): The number of concurrent hash computations.
+        EMBEDDER_SUBBATCH_SIZE (int): The number of texts to embed in a single sub-batch.
+
         # Custom deployment URLs
         API_FULL_URL (Optional[str]): The full URL for the API.
         QDRANT_FULL_URL (Optional[str]): The full URL for the Qdrant.
@@ -177,6 +184,12 @@ class Settings(BaseSettings):
     # Sync configuration
     SYNC_MAX_WORKERS: int = 20
     SYNC_THREAD_POOL_SIZE: int = 100
+    SYNC_BATCH_SIZE: int = 64
+    SYNC_MAX_BATCH_LATENCY_MS: int = 200
+    DEFAULT_DENSE_EMBEDDER: str = "openai"
+    SYNC_HASH_BATCH_SIZE: int = 10
+    EMBEDDER_SUBBATCH_SIZE: int = 100
+
     WEB_FETCHER_MAX_CONCURRENT: int = 10  # Max concurrent web scraping requests
     OPENAI_MAX_CONCURRENT: int = 20  # Max concurrent OpenAI API requests
     CTTI_MAX_CONCURRENT: int = 3  # Max concurrent CTTI (ClinicalTrials.gov) requests

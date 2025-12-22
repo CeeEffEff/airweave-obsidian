@@ -43,7 +43,8 @@ class SyncProgress:
 
         Uses async lock to prevent race conditions from concurrent workers.
         """
-        async with self._lock:  # CRITICAL FIX: Synchronize access
+        should_publish = False
+        async with self._lock:
             current_value = getattr(self.stats, stat_name, 0)
             setattr(self.stats, stat_name, current_value + amount)
 
@@ -60,14 +61,17 @@ class SyncProgress:
 
             # Check if we should publish
             if total_ops - self._last_published >= self._publish_threshold:
-                self.logger.debug(f"Progress threshold reached: {total_ops} total ops, publishing update")
-                await self._publish()
+                self.logger.debug(f"Progress threshold reached: {total_ops} total ops, schedule publish")
+                should_publish = True
                 self._last_published = total_ops
 
             # Check if we should log a status update (every 50 items)
             if total_ops - self._last_status_update >= self._status_update_interval:
                 await self._log_status_update(total_ops)
                 self._last_status_update = total_ops
+
+        if should_publish:
+            await self._publish()
 
     async def _publish(self) -> None:
         """Publish current progress to pubsub and store snapshot for cleanup job."""
@@ -76,8 +80,10 @@ class SyncProgress:
 
         from airweave.core.redis_client import redis_client
 
-        self.stats.last_update_timestamp = datetime.now(timezone.utc).isoformat()
-        data = self.stats.model_dump()
+        # Snapshot stats under lock
+        async with self._lock:
+            self.stats.last_update_timestamp = datetime.now(timezone.utc).isoformat()
+            data = self.stats.model_dump()
 
         await core_pubsub.publish("sync_job", self.job_id, data)
 
@@ -94,15 +100,15 @@ class SyncProgress:
         Used to keep the sync job alive during long-running operations that
         don't produce incremental item progress (e.g., chunking, embedding).
         """
-        async with self._lock:
-            self.logger.info(f"Heartbeat for job {self.job_id}")
-            await self._publish()
+        self.logger.info(f"Heartbeat for job {self.job_id}")
+        await self._publish()
 
     async def finalize(self, status: SyncJobStatus) -> None:
         """Finalize progress tracking by publishing the last state."""
+        self.logger.info(f"Finalizing progress for job {self.job_id} with status {status}")
         async with self._lock:
-            self.logger.info(f"Finalizing progress for job {self.job_id} with status {status}")
-            await self._publish()
+            self.stats.status = status
+        await self._publish()
 
     def to_dict(self) -> dict:
         """Convert progress to a dictionary."""

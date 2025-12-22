@@ -39,6 +39,13 @@ An **Entity** is an individual data item pulled from a source. These are the act
 - A Google Doc or spreadsheet
 - A database table row
 
+## <Icon icon="fa-solid fa-rotate" size="5" color="#4199D3"/> Sync Job
+
+A **Sync Job** is a background process that synchronizes data from a Source Connection. It is orchestrated by Temporal workflows and includes:
+- **Incremental Sync**: Only pulling changed data.
+- **Heartbeat Monitoring**: Ensuring long-running tasks (like embedding large files) don't time out.
+- **Activity Tracking**: Progress updates for the UI.
+
 ## <Icon icon="fa-solid fa-layer-group" size="5" color="#4199D3"/> Collection
 
 A **Collection** is a searchable knowledge base made up of synced data from one or more source connections. When you search a collection, queries run across all entities from all its connected sources.

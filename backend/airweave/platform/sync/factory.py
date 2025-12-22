@@ -162,12 +162,15 @@ class SyncFactory:
             },
         )
 
+        progress = SyncProgress(sync_job.id, logger=logger)
+
         source = await cls._create_source_instance_with_data(
             db=db,
             source_connection_data=source_connection_data,
             ctx=ctx,
             access_token=access_token,
             logger=logger,  # Pass the contextual logger
+            progress=progress,  # Pass progress for heartbeats
             sync_job=sync_job,  # Pass sync_job for file downloader temp directory setup
         )
         destinations = await cls._create_destination_instances(
@@ -178,8 +181,6 @@ class SyncFactory:
             logger=logger,
         )
         entity_map = await cls._get_entity_definition_map(db=db)
-
-        progress = SyncProgress(sync_job.id, logger=logger)
 
         # NEW: Load initial entity counts from database for state tracking
         initial_counts = await crud.entity_count.get_counts_per_sync_and_type(db, sync.id)
@@ -195,10 +196,7 @@ class SyncFactory:
             job_id=sync_job.id, sync_id=sync.id, initial_counts=initial_counts, logger=logger
         )
 
-        logger.info(
-            f"✅ Created SyncEntityStateTracker for job {sync_job.id}, "
-            f"channel: sync_job_state:{sync_job.id}"
-        )
+        logger.info(f"✅ Created SyncEntityStateTracker for job {sync_job.id}, channel: sync_job_state:{sync_job.id}")
 
         logger.info("Sync context created")
 
@@ -247,9 +245,7 @@ class SyncFactory:
             import asyncio as _asyncio
 
             if destinations:
-                has_keyword_index = any(
-                    await _asyncio.gather(*[dest.has_keyword_index() for dest in destinations])
-                )
+                has_keyword_index = any(await _asyncio.gather(*[dest.has_keyword_index() for dest in destinations]))
         except Exception as _e:
             logger.warning(f"Failed to precompute keyword index capability on destinations: {_e}")
             has_keyword_index = False
@@ -286,10 +282,11 @@ class SyncFactory:
         ctx: ApiContext,
         logger: ContextualLogger,
         access_token: Optional[str] = None,
+        progress: Optional[SyncProgress] = None,
         sync_job: Optional[Any] = None,
     ) -> BaseSource:
         """Create and configure the source instance using pre-fetched connection data."""
-        # Get auth configuration (credentials + proxy setup if needed)
+        # ... auth and credentials ...
         auth_config = await get_auth_configuration(
             db=db,
             source_connection_data=source_connection_data,
@@ -310,9 +307,9 @@ class SyncFactory:
             source_credentials, config=source_connection_data["config_fields"]
         )
 
-        # Configure source with logger
-        if hasattr(source, "set_logger"):
-            source.set_logger(logger)
+        # Configure source with progress tracker for heartbeats
+        if progress and hasattr(source, "set_progress"):
+            source.set_progress(progress)
 
         # Set HTTP client factory if proxy is needed
         if auth_config.get("http_client_factory"):
@@ -356,10 +353,7 @@ class SyncFactory:
                     auth_provider_instance=auth_provider_instance,
                 )
             except Exception as e:
-                logger.error(
-                    f"Failed to setup token manager for source "
-                    f"'{source_connection_data['short_name']}': {e}"
-                )
+                logger.error(f"Failed to setup token manager for source '{source_connection_data['short_name']}': {e}")
                 # Don't fail source creation if token manager setup fails
         elif is_proxy_mode:
             logger.info(
@@ -367,10 +361,7 @@ class SyncFactory:
                 f"proxy mode (PipedreamProxyClient manages tokens internally)"
             )
         else:
-            logger.debug(
-                f"⏭️ Skipping token manager for {source_connection_data['short_name']} - "
-                f"direct token injection"
-            )
+            logger.debug(f"⏭️ Skipping token manager for {source_connection_data['short_name']} - direct token injection")
 
         # Setup file downloader for file-based sources
         cls._setup_file_downloader(source, sync_job, logger)
@@ -390,14 +381,10 @@ class SyncFactory:
         return source
 
     @classmethod
-    async def _get_source_connection_data(
-        cls, db: AsyncSession, sync: schemas.Sync, ctx: ApiContext
-    ) -> dict:
+    async def _get_source_connection_data(cls, db: AsyncSession, sync: schemas.Sync, ctx: ApiContext) -> dict:
         """Get source connection and model data."""
         # 1. Get SourceConnection first (has most of our data)
-        source_connection_obj = await crud.source_connection.get_by_sync_id(
-            db, sync_id=sync.id, ctx=ctx
-        )
+        source_connection_obj = await crud.source_connection.get_by_sync_id(db, sync_id=sync.id, ctx=ctx)
         if not source_connection_obj:
             raise NotFoundException(
                 f"Source connection record not found for sync {sync.id}. "
@@ -427,9 +414,7 @@ class SyncFactory:
         connection_id = UUID(str(connection.id))
 
         # Check if this connection uses an auth provider
-        readable_auth_provider_id = getattr(
-            source_connection_obj, "readable_auth_provider_id", None
-        )
+        readable_auth_provider_id = getattr(source_connection_obj, "readable_auth_provider_id", None)
 
         # For auth provider connections, integration_credential_id will be None
         # For regular connections, integration_credential_id must be set
@@ -437,9 +422,7 @@ class SyncFactory:
             raise NotFoundException(f"Connection {connection_id} has no integration credential")
 
         integration_credential_id = (
-            UUID(str(connection.integration_credential_id))
-            if connection.integration_credential_id
-            else None
+            UUID(str(connection.integration_credential_id)) if connection.integration_credential_id else None
         )
 
         source_class = resource_locator.get_source(source_model)
@@ -459,16 +442,12 @@ class SyncFactory:
             "connection_id": connection_id,
             "integration_credential_id": integration_credential_id,  # From Connection
             "oauth_type": oauth_type,  # Pre-fetched to avoid lazy loading
-            "readable_auth_provider_id": getattr(
-                source_connection_obj, "readable_auth_provider_id", None
-            ),
+            "readable_auth_provider_id": getattr(source_connection_obj, "readable_auth_provider_id", None),
             "auth_provider_config": getattr(source_connection_obj, "auth_provider_config", None),
         }
 
     @classmethod
-    def _setup_file_downloader(
-        cls, source: BaseSource, sync_job: Optional[Any], logger: ContextualLogger
-    ) -> None:
+    def _setup_file_downloader(cls, source: BaseSource, sync_job: Optional[Any], logger: ContextualLogger) -> None:
         """Setup file downloader for file-based sources.
 
         All sources get a file downloader (even API-only sources) since BaseSource
@@ -495,10 +474,7 @@ class SyncFactory:
 
         file_downloader = FileDownloadService(sync_job_id=str(sync_job.id))
         source.set_file_downloader(file_downloader)
-        logger.debug(
-            f"File downloader configured for {source.__class__.__name__} "
-            f"(sync_job_id: {sync_job.id})"
-        )
+        logger.debug(f"File downloader configured for {source.__class__.__name__} (sync_job_id: {sync_job.id})")
 
     @classmethod
     async def _setup_token_manager(
@@ -526,14 +502,10 @@ class SyncFactory:
             # Only create token manager for sources that support token refresh
             if oauth_type in (OAuthType.WITH_REFRESH, OAuthType.WITH_ROTATING_REFRESH):
                 should_create_token_manager = True
-                logger.debug(
-                    f"✅ OAuth source {short_name} with oauth_type={oauth_type} "
-                    f"will use token manager for refresh"
-                )
+                logger.debug(f"✅ OAuth source {short_name} with oauth_type={oauth_type} will use token manager for refresh")
             else:
                 logger.debug(
-                    f"⏭️ Skipping token manager for {short_name} - "
-                    f"oauth_type={oauth_type} does not support token refresh"
+                    f"⏭️ Skipping token manager for {short_name} - oauth_type={oauth_type} does not support token refresh"
                 )
 
         if should_create_token_manager:
@@ -544,9 +516,7 @@ class SyncFactory:
                 (),
                 {
                     "id": source_connection_data["connection_id"],
-                    "integration_credential_id": source_connection_data[
-                        "integration_credential_id"
-                    ],
+                    "integration_credential_id": source_connection_data["integration_credential_id"],
                     "config_fields": source_connection_data.get("config_fields"),
                 },
             )()
@@ -568,10 +538,7 @@ class SyncFactory:
                 f"(auth_provider: {'Yes' if auth_provider_instance else 'None'})"
             )
         else:
-            logger.debug(
-                f"Skipping token manager for {short_name} - "
-                "not an OAuth source or no access_token in credentials"
-            )
+            logger.debug(f"Skipping token manager for {short_name} - not an OAuth source or no access_token in credentials")
 
     @classmethod
     async def _create_destination_instances(  # noqa: C901
@@ -639,41 +606,26 @@ class SyncFactory:
                     continue
 
                 # Regular case: Load connection from database
-                destination_connection = await crud.connection.get(
-                    db, destination_connection_id, ctx
-                )
+                destination_connection = await crud.connection.get(db, destination_connection_id, ctx)
                 if not destination_connection:
-                    logger.warning(
-                        f"Destination connection {destination_connection_id} not found, skipping"
-                    )
+                    logger.warning(f"Destination connection {destination_connection_id} not found, skipping")
                     continue
 
-                destination_model = await crud.destination.get_by_short_name(
-                    db, destination_connection.short_name
-                )
+                destination_model = await crud.destination.get_by_short_name(db, destination_connection.short_name)
                 if not destination_model:
-                    logger.warning(
-                        f"Destination {destination_connection.short_name} not found, skipping"
-                    )
+                    logger.warning(f"Destination {destination_connection.short_name} not found, skipping")
                     continue
 
                 # Load credentials (contains both auth and config)
                 destination_credentials = None
-                if (
-                    destination_model.auth_config_class
-                    and destination_connection.integration_credential_id
-                ):
+                if destination_model.auth_config_class and destination_connection.integration_credential_id:
                     credential = await crud.integration_credential.get(
                         db, destination_connection.integration_credential_id, ctx
                     )
                     if credential:
                         decrypted_credential = credentials.decrypt(credential.encrypted_credentials)
-                        auth_config_class = resource_locator.get_auth_config(
-                            destination_model.auth_config_class
-                        )
-                        destination_credentials = auth_config_class.model_validate(
-                            decrypted_credential
-                        )
+                        auth_config_class = resource_locator.get_auth_config(destination_model.auth_config_class)
+                        destination_credentials = auth_config_class.model_validate(decrypted_credential)
 
                 # Create destination instance with credentials (config=None)
                 destination_schema = schemas.Destination.model_validate(destination_model)
@@ -691,25 +643,20 @@ class SyncFactory:
 
                 destinations.append(destination)
                 logger.info(
-                    f"Created destination: {destination_connection.short_name} "
-                    f"(connection_id={destination_connection_id})"
+                    f"Created destination: {destination_connection.short_name} (connection_id={destination_connection_id})"
                 )
             except Exception as e:
                 # Log error but continue to next destination
-                logger.error(
-                    f"Failed to create destination {destination_connection_id}: {e}", exc_info=True
-                )
+                logger.error(f"Failed to create destination {destination_connection_id}: {e}", exc_info=True)
                 continue
 
         if not destinations:
             raise ValueError(
-                "No valid destinations could be created for sync. "
-                f"Tried {len(sync.destination_connection_ids)} connection(s)."
+                f"No valid destinations could be created for sync. Tried {len(sync.destination_connection_ids)} connection(s)."
             )
 
         logger.info(
-            f"Successfully created {len(destinations)} destination(s) "
-            f"out of {len(sync.destination_connection_ids)} configured"
+            f"Successfully created {len(destinations)} destination(s) out of {len(sync.destination_connection_ids)} configured"
         )
 
         return destinations

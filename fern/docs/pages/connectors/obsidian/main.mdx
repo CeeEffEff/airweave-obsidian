@@ -82,6 +82,13 @@ Schema for an Obsidian note.
 
 </Accordion>
 
+## Performance
+
+The Obsidian connector handles large vaults efficiently using:
+- **Recursive Processing**: Large notes are split intelligently to avoid memory issues.
+- **Resilient Sync**: Background heartbeats prevent timeouts during deep recursive syncing or large file embedding.
+- **Incremental Sync**: Only changed files are re-processed on subsequent syncs.
+
 ## Troubleshooting
 
 ### Connecting to Obsidian in Docker

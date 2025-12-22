@@ -11,6 +11,7 @@ from .gmail import GmailCursor
 from .google_docs import GoogleDocsCursor
 from .google_drive import GoogleDriveCursor
 from .google_slides import GoogleSlidesCursor
+from .obsidian import ObsidianCursor
 from .outlook_mail import OutlookMailCursor
 from .postgresql import PostgreSQLCursor
 
@@ -24,4 +25,5 @@ __all__ = [
     "GitHubCursor",
     "PostgreSQLCursor",
     "OutlookMailCursor",
+    "ObsidianCursor",
 ]

@@ -1,7 +1,7 @@
 """Base chunker interface for all chunker implementations."""
 
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 # Re-export the wrapper for backwards compatibility
 from airweave.platform.chunkers.tiktoken_wrapper import TiktokenWrapperForChonkie
@@ -17,11 +17,12 @@ class BaseChunker(ABC):
     """
 
     @abstractmethod
-    async def chunk_batch(self, texts: List[str]) -> List[List[Dict[str, Any]]]:
+    async def chunk_batch(self, texts: List[str], sync_context: Optional[Any] = None) -> List[List[Dict[str, Any]]]:
         """Chunk a batch of texts asynchronously.
 
         Args:
             texts: List of textual representations to chunk
+            sync_context: Optional sync context for heartbeats
 
         Returns:
             List of chunk lists, where each chunk dict contains:

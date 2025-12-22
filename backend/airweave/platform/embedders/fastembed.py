@@ -23,13 +23,28 @@ class FastDenseEmbedder(BaseEmbedder):
     VECTOR_DIMENSIONS = 384
 
     def __init__(self, vector_size: int = None):
-        """Initialize dense embedder (once per pod)."""
+        """Initialize dense embedder. Models load lazily in embed_many."""
+        self._model = None
+        self._initialized = False
+
+    async def _ensure_model(self, sync_context: SyncContext):
+        """Lazy initialization of the embedding model (async-safe)."""
         if self._initialized:
             return
 
+        # Heartbeat before potentially long-running model loading
+        await sync_context.progress.heartbeat()
+
         try:
-            self._model = TextEmbedding(self.MODEL_NAME)
+
+            def _load():
+                return TextEmbedding(self.MODEL_NAME)
+
+            self._model = await run_in_thread_pool(_load)
             self._initialized = True
+
+            # Heartbeat after successful loading
+            await sync_context.progress.heartbeat()
         except Exception as e:
             raise SyncFailureError(f"Failed to load dense embedding model: {e}")
 
@@ -49,6 +64,7 @@ class FastDenseEmbedder(BaseEmbedder):
         Raises:
             SyncFailureError: On any error
         """
+        await self._ensure_model(sync_context)
         if not texts:
             return []
 
@@ -62,6 +78,7 @@ class FastDenseEmbedder(BaseEmbedder):
                 sub_embeddings = await self.embed_many(sub_batch, sync_context)
                 all_embeddings.extend(sub_embeddings)
                 await asyncio.sleep(0)
+                await sync_context.progress.heartbeat()
             return all_embeddings
 
         try:
@@ -90,13 +107,30 @@ class SparseEmbedder(BaseEmbedder):
     MODEL_NAME = "Qdrant/bm25"
 
     def __init__(self):
-        """Initialize sparse embedder (once per pod)."""
+        """Initialize sparse embedder. Models load lazily in embed_many."""
+        self._model = None
+        self._initialized = False
+
+    async def _ensure_model(self, sync_context: SyncContext = None):
+        """Lazy initialization of the sparse embedding model (async-safe).."""
         if self._initialized:
             return
 
+        # Heartbeat before potentially long-running model loading
+        if sync_context:
+            await sync_context.progress.heartbeat()
+
         try:
-            self._model = SparseTextEmbedding(self.MODEL_NAME)
+
+            def _load():
+                return SparseTextEmbedding(self.MODEL_NAME)
+
+            self._model = await run_in_thread_pool(_load)
             self._initialized = True
+
+            # Heartbeat after successful loading
+            if sync_context:
+                await sync_context.progress.heartbeat()
         except Exception as e:
             raise SyncFailureError(f"Failed to load sparse embedding model: {e}")
 
@@ -116,6 +150,7 @@ class SparseEmbedder(BaseEmbedder):
         Raises:
             SyncFailureError: On any error
         """
+        await self._ensure_model(sync_context)
         if not texts:
             return []
 
@@ -136,6 +171,8 @@ class SparseEmbedder(BaseEmbedder):
                 all_embeddings.extend(sub_embeddings)
                 # Yield control to event loop between sub-batches
                 await asyncio.sleep(0)
+                if sync_context and hasattr(sync_context, "progress"):
+                    await sync_context.progress.heartbeat()
             return all_embeddings
 
         try:

@@ -102,6 +102,7 @@ That's it! Access the dashboard at http://localhost:8080
 <img src="frontend/src/components/icons/apps/linear.svg" alt="Linear" width="50" height="50" style="margin: 8px;" />
 <img src="frontend/src/components/icons/apps/monday.svg" alt="Monday" width="50" height="50" style="margin: 8px;" />
 <img src="frontend/src/components/icons/apps/notion.svg" alt="Notion" width="50" height="50" style="margin: 8px;" />
+<img src="frontend/src/components/icons/apps/obsidian.png" alt="Obsidian" width="50" height="50" style="margin: 8px;" />
 <img src="frontend/src/components/icons/apps/onedrive.svg" alt="Onedrive" width="50" height="50" style="margin: 8px;" />
 <img src="frontend/src/components/icons/apps/onenote.svg" alt="OneNote" width="50" height="50" style="margin: 8px;" />
 <img src="frontend/src/components/icons/apps/outlook_calendar.svg" alt="Outlook Calendar" width="50" height="50" style="margin: 8px;" />
@@ -301,6 +302,17 @@ We welcome contributions! Please check [CONTRIBUTING.md](https://github.com/airw
 ## 📄 License
 
 Airweave is released under the [MIT](LICENSE) license.
+
+## 🚀 Stability & Performance
+
+For deployments handling large document sets (e.g., 7.5MB+ single files or high-volume Obsidian vaults), Airweave includes specific optimizations for memory stability and workflow persistence.
+
+Key features include:
+- **Recursive Semantic Splitting**: Automatically handles large documents by recursively splitting them to maintain low memory overhead.
+- **Temporal Heartbeats**: Integrated progress reporting to prevent workflow timeouts during intensive embedding tasks.
+- **Sync Cleanup**: Automated identification and termination of stuck sync jobs with proper database reconciliation.
+
+Detailed technical information and operational guides can be found in the [Stability Handover Document](doc/HANDOVER_STABILITY_FIXES.md).
 
 ## 🔗 Connect
 

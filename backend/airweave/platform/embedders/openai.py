@@ -149,6 +149,8 @@ class OpenAIDenseEmbedder(BaseEmbedder):
                         sync_context.logger.debug(
                             f"[EMBED] Batch {batch_idx + 1}/{len(sub_batches)} DONE in {elapsed:.2f}s (texts={len(sub_batch)})"
                         )
+                        # Heartbeat after successful sub-batch
+                        await sync_context.progress.heartbeat()
                         return result
                     finally:
                         async with active_lock:

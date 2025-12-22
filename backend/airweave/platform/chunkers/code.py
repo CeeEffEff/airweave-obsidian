@@ -1,5 +1,6 @@
 """Code chunker using AST-based parsing with TokenChunker safety net."""
 
+import asyncio
 from typing import Any, Dict, List, Optional
 
 from airweave.core.logging import logger
@@ -47,10 +48,7 @@ class CodeChunker(BaseChunker):
         self._tiktoken_tokenizer = None  # Lazy init
         self._initialized = True
 
-        logger.debug(
-            f"CodeChunker singleton initialized "
-            f"(target: {self.CHUNK_SIZE}, hard_limit: {self.MAX_TOKENS_PER_CHUNK})"
-        )
+        logger.debug(f"CodeChunker singleton initialized (target: {self.CHUNK_SIZE}, hard_limit: {self.MAX_TOKENS_PER_CHUNK})")
 
     def _ensure_chunkers(self):
         """Lazy initialization of chunker models.
@@ -60,49 +58,68 @@ class CodeChunker(BaseChunker):
         Raises:
             SyncFailureError: If model loading fails (infrastructure error)
         """
-        if self._code_chunker is not None:
+
+    async def _ensure_chunkers(self, sync_context: Optional[Any] = None):
+        """Lazy initialization of chunker models (async-safe)."""
+        if self._token_chunker is not None:
             return
 
+        # Heartbeat before potentially long-running model loading
+        if sync_context:
+            await sync_context.progress.heartbeat()
+
         try:
-            import tiktoken
-            from chonkie import CodeChunker as ChonkieCodeChunker
-            from chonkie import TokenChunker
+            # Load models in a separate thread to avoid blocking the event loop
+            await run_in_thread_pool(self._load_models_sync)
 
-            # Initialize tiktoken tokenizer for accurate OpenAI token counting
-            self._tiktoken_tokenizer = tiktoken.get_encoding(self.TOKENIZER)
-
-            # Wrap tiktoken for Chonkie to handle special tokens like <|endoftext|>
-            # Chonkie's internal AutoTokenizer doesn't pass allowed_special="all",
-            # which causes failures when syncing code with special tokens
-            tiktoken_wrapper = TiktokenWrapperForChonkie(self._tiktoken_tokenizer)
-
-            # Initialize Chonkie's CodeChunker with auto language detection
-            # Uses Magika (Google's ML-based language detector) to identify language
-            self._code_chunker = ChonkieCodeChunker(
-                language="auto",  # Auto-detect using Magika
-                tokenizer=tiktoken_wrapper,  # Use wrapper that handles special tokens
-                chunk_size=self.CHUNK_SIZE,
-                include_nodes=False,
-            )
-
-            # Initialize TokenChunker for fallback
-            # Splits at exact token boundaries when code chunking produces oversized chunks
-            # GUARANTEES chunks ≤ MAX_TOKENS_PER_CHUNK (uses same tokenizer for encode/decode)
-            self._token_chunker = TokenChunker(
-                tokenizer=tiktoken_wrapper,  # Use wrapper that handles special tokens
-                chunk_size=self.MAX_TOKENS_PER_CHUNK,
-                chunk_overlap=0,
-            )
-
-            logger.info(
-                f"Loaded CodeChunker (auto-detect, target: {self.CHUNK_SIZE}) + "
-                f"TokenChunker fallback (hard_limit: {self.MAX_TOKENS_PER_CHUNK})"
-            )
+            # Heartbeat after successful model loading
+            if sync_context:
+                await sync_context.progress.heartbeat()
 
         except Exception as e:
-            raise SyncFailureError(f"Failed to initialize CodeChunker: {e}")
+            raise SyncFailureError(f"Failed to initialize chunkers: {e}")
 
-    async def chunk_batch(self, texts: List[str]) -> List[List[Dict[str, Any]]]:
+    def _load_models_sync(self):
+        """Synchronous part of model loading, runs in thread pool."""
+        if self._token_chunker is not None:
+            return
+
+        import tiktoken
+        from chonkie import CodeChunker as ChonkieCodeChunker
+        from chonkie import TokenChunker
+
+        # Initialize tiktoken tokenizer for accurate OpenAI token counting
+        self._tiktoken_tokenizer = tiktoken.get_encoding(self.TOKENIZER)
+
+        # Wrap tiktoken for Chonkie to handle special tokens like <|endoftext|>
+        # Chonkie's internal AutoTokenizer doesn't pass allowed_special="all",
+        # which causes failures when syncing code with special tokens
+        tiktoken_wrapper = TiktokenWrapperForChonkie(self._tiktoken_tokenizer)
+
+        # Initialize Chonkie's CodeChunker with auto language detection
+        # Uses Magika (Google's ML-based language detector) to identify language
+        self._code_chunker = ChonkieCodeChunker(
+            language="auto",  # Auto-detect using Magika
+            tokenizer=tiktoken_wrapper,  # Use wrapper that handles special tokens
+            chunk_size=self.CHUNK_SIZE,
+            include_nodes=False,
+        )
+
+        # Initialize TokenChunker for fallback
+        # Splits at exact token boundaries when code chunking produces oversized chunks
+        # GUARANTEES chunks ≤ MAX_TOKENS_PER_CHUNK (uses same tokenizer for encode/decode)
+        self._token_chunker = TokenChunker(
+            tokenizer=tiktoken_wrapper,  # Use wrapper that handles special tokens
+            chunk_size=self.MAX_TOKENS_PER_CHUNK,
+            chunk_overlap=0,
+        )
+
+        logger.info(
+            f"Loaded CodeChunker (auto-detect, target: {self.CHUNK_SIZE}) + "
+            f"TokenChunker fallback (hard_limit: {self.MAX_TOKENS_PER_CHUNK})"
+        )
+
+    async def chunk_batch(self, texts: List[str], sync_context: Optional[Any] = None) -> List[List[Dict[str, Any]]]:
         """Chunk a batch of code texts with two-stage approach.
 
         Stage 1: CodeChunker chunks at AST boundaries (functions, classes)
@@ -113,6 +130,7 @@ class CodeChunker(BaseChunker):
 
         Args:
             texts: List of code textual representations to chunk
+            sync_context: Optional sync context for heartbeats
 
         Returns:
             List of chunk lists (one per input text), where each chunk is a dict
@@ -120,7 +138,23 @@ class CodeChunker(BaseChunker):
         Raises:
             SyncFailureError: If model initialization or batch processing fails
         """
-        self._ensure_chunkers()
+        await self._ensure_chunkers(sync_context)
+
+        if not texts:
+            return []
+
+        # Sub-batching for heartbeats (AST chunking can be slow for many files)
+        SUB_BATCH_SIZE = 10
+        if sync_context and len(texts) > SUB_BATCH_SIZE:
+            all_results = []
+            for i in range(0, len(texts), SUB_BATCH_SIZE):
+                sub_batch = texts[i : i + SUB_BATCH_SIZE]
+                sub_results = await self.chunk_batch(sub_batch, sync_context)
+                all_results.extend(sub_results)
+                # Heartbeat to prevent Temporal/cleanup timeout
+                await sync_context.progress.heartbeat()
+                await asyncio.sleep(0)
+            return all_results
 
         # Stage 1: AST-based code chunking
         try:
@@ -132,14 +166,10 @@ class CodeChunker(BaseChunker):
         # Stage 1.5: Recount tokens with tiktoken (Chonkie's CodeChunker reports incorrect counts)
         # Chonkie counts tokens from individual AST nodes, but the final chunk text includes
         # whitespace/gaps between nodes plus leading/trailing content, causing underestimates.
-        code_results_with_tiktoken = await run_in_thread_pool(
-            self._recount_tokens_with_tiktoken, code_results
-        )
+        code_results_with_tiktoken = await run_in_thread_pool(self._recount_tokens_with_tiktoken, code_results)
 
         # Stage 2: Safety net (batched for efficiency, now uses accurate tiktoken counts)
-        final_results = await run_in_thread_pool(
-            self._apply_safety_net_batched, code_results_with_tiktoken
-        )
+        final_results = await run_in_thread_pool(self._apply_safety_net_batched, code_results_with_tiktoken)
 
         # Validate all chunks meet requirements
         for doc_chunks in final_results:
@@ -157,9 +187,7 @@ class CodeChunker(BaseChunker):
 
         return final_results
 
-    def _apply_safety_net_batched(
-        self, code_results: List[List[Any]]
-    ) -> List[List[Dict[str, Any]]]:
+    def _apply_safety_net_batched(self, code_results: List[List[Any]]) -> List[List[Dict[str, Any]]]:
         """Split oversized chunks using TokenChunker fallback.
 
         Same implementation as SemanticChunker - collects oversized chunks,
@@ -203,11 +231,7 @@ class CodeChunker(BaseChunker):
             for chunk_idx, chunk in enumerate(chunks):
                 # Check if this chunk was oversized
                 oversized_pos = next(
-                    (
-                        pos
-                        for pos, (d_idx, c_idx) in oversized_map.items()
-                        if d_idx == doc_idx and c_idx == chunk_idx
-                    ),
+                    (pos for pos, (d_idx, c_idx) in oversized_map.items() if d_idx == doc_idx and c_idx == chunk_idx),
                     None,
                 )
 
@@ -253,9 +277,7 @@ class CodeChunker(BaseChunker):
                 # Recount with tiktoken (actual chunk text may be larger than reported)
                 # Use allowed_special="all" to handle special tokens like <|endoftext|>
                 # that may appear in code comments or strings
-                chunk.token_count = len(
-                    self._tiktoken_tokenizer.encode(chunk.text, allowed_special="all")
-                )
+                chunk.token_count = len(self._tiktoken_tokenizer.encode(chunk.text, allowed_special="all"))
 
         return code_results
 

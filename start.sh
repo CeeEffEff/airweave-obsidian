@@ -162,7 +162,7 @@ if [ -n "$EXISTING_CONTAINERS" ]; then
       echo "Removing existing containers..."
       ${CONTAINER_CMD} rm -f $EXISTING_CONTAINERS || true
       echo "Removing database volume..."
-      ${CONTAINER_CMD} volume rm airweave_postgres_data || true
+      ${CONTAINER_CMD} volume rm docker_postgres_data airweave_postgres_data 2>/dev/null || true
       echo "Containers and volumes removed."
     else
       echo "Warning: Starting with existing containers may cause conflicts."
@@ -170,7 +170,7 @@ if [ -n "$EXISTING_CONTAINERS" ]; then
   else
     echo "NONINTERACTIVE=1: Removing existing containers and volume..."
     ${CONTAINER_CMD} rm -f $EXISTING_CONTAINERS || true
-    ${CONTAINER_CMD} volume rm airweave_postgres_data || true
+    ${CONTAINER_CMD} volume rm docker_postgres_data airweave_postgres_data 2>/dev/null || true
   fi
 fi
 

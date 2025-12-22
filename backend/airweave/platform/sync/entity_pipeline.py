@@ -68,17 +68,14 @@ class EntityPipeline:
         """Fetch stored entities and filter to those not encountered during sync."""
         # Log start of DB query
         query_start = time.time()
-        sync_context.logger.info(
-            "🔍 [ORPHAN CLEANUP] Fetching all stored entities from database..."
-        )
+        sync_context.logger.info("🔍 [ORPHAN CLEANUP] Fetching all stored entities from database...")
 
         async with get_db_context() as db:
             stored_entities = await crud.entity.get_by_sync_id(db=db, sync_id=sync_context.sync.id)
 
         query_duration = time.time() - query_start
         sync_context.logger.info(
-            f"✅ [ORPHAN CLEANUP] Retrieved {len(stored_entities)} stored entities "
-            f"in {query_duration:.2f}s"
+            f"✅ [ORPHAN CLEANUP] Retrieved {len(stored_entities)} stored entities in {query_duration:.2f}s"
         )
 
         if not stored_entities:
@@ -98,9 +95,7 @@ class EntityPipeline:
 
         return orphaned
 
-    async def _remove_orphaned_entities(
-        self, orphaned_entities: List[models.Entity], sync_context: SyncContext
-    ) -> None:
+    async def _remove_orphaned_entities(self, orphaned_entities: List[models.Entity], sync_context: SyncContext) -> None:
         """Remove orphaned entities from destinations and database, update trackers."""
         entity_ids = [e.entity_id for e in orphaned_entities]
         db_ids = [e.id for e in orphaned_entities]
@@ -108,9 +103,7 @@ class EntityPipeline:
         # Delete all chunks for these parent entities (using bulk_delete_by_parent_ids)
         for destination in sync_context.destinations:
             await self._retry_destination_operation(
-                operation=lambda dest=destination: dest.bulk_delete_by_parent_ids(
-                    entity_ids, sync_context.sync.id
-                ),
+                operation=lambda dest=destination: dest.bulk_delete_by_parent_ids(entity_ids, sync_context.sync.id),
                 operation_name="orphan cleanup delete",
                 sync_context=sync_context,
             )
@@ -124,9 +117,7 @@ class EntityPipeline:
         # Update entity state tracker (already has the right logic)
         await self._update_entity_state_tracker(orphaned_entities, sync_context)
 
-    async def _update_entity_state_tracker(
-        self, orphaned_entities: List[models.Entity], sync_context: SyncContext
-    ) -> None:
+    async def _update_entity_state_tracker(self, orphaned_entities: List[models.Entity], sync_context: SyncContext) -> None:
         """Update entity state tracker with deletion counts by entity definition."""
         if not getattr(sync_context, "entity_state_tracker", None):
             return
@@ -171,9 +162,7 @@ class EntityPipeline:
         if not any(partitions[k] for k in ("inserts", "updates", "deletes")):
             if partitions["keeps"]:
                 await sync_context.progress.increment("kept", len(partitions["keeps"]))
-                sync_context.logger.debug(
-                    f"All {len(partitions['keeps'])} entities unchanged - skipping pipeline"
-                )
+                sync_context.logger.debug(f"All {len(partitions['keeps'])} entities unchanged - skipping pipeline")
             return
 
         # Handle DELETES early (don't need chunking/embedding)
@@ -245,9 +234,7 @@ class EntityPipeline:
     # Deduplication
     # ------------------------------------------------------------------------------------
 
-    async def _filter_duplicates(
-        self, entities: List[BaseEntity], sync_context: SyncContext
-    ) -> List[BaseEntity]:
+    async def _filter_duplicates(self, entities: List[BaseEntity], sync_context: SyncContext) -> List[BaseEntity]:
         """Filter out duplicate entities that have already been encountered in this sync."""
         unique_entities: List[BaseEntity] = []
         skipped_count = 0
@@ -269,9 +256,7 @@ class EntityPipeline:
 
             if is_duplicate:
                 skipped_count += 1
-                sync_context.logger.debug(
-                    f"Skipping duplicate entity: {entity_type}[{entity.entity_id}]"
-                )
+                sync_context.logger.debug(f"Skipping duplicate entity: {entity_type}[{entity.entity_id}]")
                 continue
 
             unique_entities.append(entity)
@@ -279,14 +264,10 @@ class EntityPipeline:
         # Update progress with skip count
         if skipped_count > 0:
             await sync_context.progress.increment("skipped", skipped_count)
-            sync_context.logger.debug(
-                f"Filtered {skipped_count} duplicate entities from batch of {len(entities)}"
-            )
+            sync_context.logger.debug(f"Filtered {skipped_count} duplicate entities from batch of {len(entities)}")
 
         # Update entity encounter tracking for orphan detection
-        await sync_context.progress.update_entities_encountered_count(
-            self._entity_ids_encountered_by_type
-        )
+        await sync_context.progress.update_entities_encountered_count(self._entity_ids_encountered_by_type)
 
         return unique_entities
 
@@ -357,8 +338,7 @@ class EntityPipeline:
         for entity in entities:
             if entity.airweave_system_metadata is None:
                 raise SyncFailureError(
-                    f"PROGRAMMING ERROR: airweave_system_metadata not initialized "
-                    f"for entity {entity.entity_id}"
+                    f"PROGRAMMING ERROR: airweave_system_metadata not initialized for entity {entity.entity_id}"
                 )
 
             # Validate required early fields are set
@@ -370,9 +350,7 @@ class EntityPipeline:
                     entity.airweave_system_metadata.sync_job_id,
                 ]
             ):
-                raise SyncFailureError(
-                    f"PROGRAMMING ERROR: Early metadata incomplete for entity {entity.entity_id}"
-                )
+                raise SyncFailureError(f"PROGRAMMING ERROR: Early metadata incomplete for entity {entity.entity_id}")
 
     # ------------------------------------------------------------------------------------
     # Hash Computation
@@ -403,8 +381,7 @@ class EntityPipeline:
                 local_path = getattr(entity, "local_path", None)
                 if not local_path:
                     raise EntityProcessingError(
-                        f"FileEntity {entity.__class__.__name__}[{entity.entity_id}] "
-                        f"missing local_path - cannot compute hash"
+                        f"FileEntity {entity.__class__.__name__}[{entity.entity_id}] missing local_path - cannot compute hash"
                     )
 
                 # Compute file content hash asynchronously
@@ -422,8 +399,7 @@ class EntityPipeline:
 
                 except Exception as e:
                     raise EntityProcessingError(
-                        f"Failed to read file for {entity.__class__.__name__}[{entity.entity_id}] "
-                        f"at {local_path}: {e}"
+                        f"Failed to read file for {entity.__class__.__name__}[{entity.entity_id}] at {local_path}: {e}"
                     ) from e
 
             # Step 3: Exclude volatile fields
@@ -491,15 +467,13 @@ class EntityPipeline:
                 except EntityProcessingError as e:
                     # Log entity processing errors and return None
                     sync_context.logger.warning(
-                        f"Hash computation failed for {entity.__class__.__name__}"
-                        f"[{entity.entity_id}]: {e}"
+                        f"Hash computation failed for {entity.__class__.__name__}[{entity.entity_id}]: {e}"
                     )
                     return entity_key, None
                 except Exception as e:
                     # Log unexpected errors and return None
                     sync_context.logger.warning(
-                        f"Unexpected error computing hash for {entity.__class__.__name__}"
-                        f"[{entity.entity_id}]: {e}"
+                        f"Unexpected error computing hash for {entity.__class__.__name__}[{entity.entity_id}]: {e}"
                     )
                     return entity_key, None
 
@@ -530,23 +504,17 @@ class EntityPipeline:
 
         if failed_entities:
             await sync_context.progress.increment("skipped", len(failed_entities))
-            sync_context.logger.warning(
-                f"Skipped {len(failed_entities)} entities with hash computation failures"
-            )
+            sync_context.logger.warning(f"Skipped {len(failed_entities)} entities with hash computation failures")
 
         # Log summary
         sync_context.logger.debug(
-            f"Computed {file_count + regular_count} hashes: "
-            f"{file_count} files, {regular_count} regular entities"
+            f"Computed {file_count + regular_count} hashes: {file_count} files, {regular_count} regular entities"
         )
 
         # Validate all remaining entities have hash set
         for entity in entities:
             if not entity.airweave_system_metadata.hash:
-                raise SyncFailureError(
-                    f"PROGRAMMING ERROR: Hash not set for entity "
-                    f"{entity.entity_id} after computation"
-                )
+                raise SyncFailureError(f"PROGRAMMING ERROR: Hash not set for entity {entity.entity_id} after computation")
 
     # ------------------------------------------------------------------------------------
     # Action Determination
@@ -561,9 +529,7 @@ class EntityPipeline:
         from airweave.platform.entities._base import DeletionEntity
 
         # Step 1: Separate deletions from non-deletions
-        deletes = [
-            e for e in entities if isinstance(e, DeletionEntity) and e.deletion_status == "removed"
-        ]
+        deletes = [e for e in entities if isinstance(e, DeletionEntity) and e.deletion_status == "removed"]
         non_deletes = [e for e in entities if e not in deletes]
 
         # Step 2: Build entity requests with definition IDs
@@ -572,21 +538,15 @@ class EntityPipeline:
             entity_definition_id = self._resolve_entity_definition_id(entity, sync_context)
             if entity_definition_id is None:
                 # Entity type not in map → fatal error
-                sync_context.logger.error(
-                    f"Entity type {entity.__class__.__name__} not found in entity_map"
-                )
-                raise SyncFailureError(
-                    f"Entity type {entity.__class__.__name__} not in sync_context.entity_map"
-                )
+                sync_context.logger.error(f"Entity type {entity.__class__.__name__} not found in entity_map")
+                raise SyncFailureError(f"Entity type {entity.__class__.__name__} not in sync_context.entity_map")
             entity_requests.append((entity.entity_id, entity_definition_id))
 
         # Also add deletes to lookup (need existing_map for _handle_deletes)
         for entity in deletes:
             entity_definition_id = self._resolve_entity_definition_id(entity, sync_context)
             if entity_definition_id is None:
-                raise SyncFailureError(
-                    f"DELETE entity type {entity.__class__.__name__} not in entity_map"
-                )
+                raise SyncFailureError(f"DELETE entity type {entity.__class__.__name__} not in entity_map")
             entity_requests.append((entity.entity_id, entity_definition_id))
 
         # Step 3: Bulk fetch existing DB records with composite key lookup
@@ -641,9 +601,7 @@ class EntityPipeline:
             # Get entity_definition_id (already validated in Step 2)
             entity_definition_id = self._resolve_entity_definition_id(entity, sync_context)
             if entity_definition_id is None:
-                raise SyncFailureError(
-                    f"Entity type {entity.__class__.__name__} not in sync_context.entity_map"
-                )
+                raise SyncFailureError(f"Entity type {entity.__class__.__name__} not in sync_context.entity_map")
 
             # Get existing DB record using composite key
             db_key = (entity.entity_id, entity_definition_id)
@@ -668,9 +626,7 @@ class EntityPipeline:
 
         return partitions
 
-    def _resolve_entity_definition_id(
-        self, entity: BaseEntity, sync_context: SyncContext
-    ) -> Optional[UUID]:
+    def _resolve_entity_definition_id(self, entity: BaseEntity, sync_context: SyncContext) -> Optional[UUID]:
         """Resolve entity definition ID with polymorphic fallback."""
         entity_class = entity.__class__
 
@@ -711,14 +667,10 @@ class EntityPipeline:
         parent_ids_to_delete = [e.entity_id for e in deletes]
 
         # Delete from destinations (by original_entity_id)
-        sync_context.logger.debug(
-            f"Deleting {len(parent_ids_to_delete)} entities from destinations"
-        )
+        sync_context.logger.debug(f"Deleting {len(parent_ids_to_delete)} entities from destinations")
         for dest in sync_context.destinations:
             await self._retry_destination_operation(
-                operation=lambda d=dest: d.bulk_delete_by_parent_ids(
-                    parent_ids_to_delete, sync_context.sync.id
-                ),
+                operation=lambda d=dest: d.bulk_delete_by_parent_ids(parent_ids_to_delete, sync_context.sync.id),
                 operation_name="delete",
                 sync_context=sync_context,
             )
@@ -731,17 +683,14 @@ class EntityPipeline:
             entity_def_id = self._resolve_entity_definition_id(entity, sync_context)
             if not entity_def_id:
                 raise SyncFailureError(
-                    f"PROGRAMMING ERROR: DELETE entity {entity.entity_id} type "
-                    f"{entity.__class__.__name__} not in entity_map"
+                    f"PROGRAMMING ERROR: DELETE entity {entity.entity_id} type {entity.__class__.__name__} not in entity_map"
                 )
             key = (entity.entity_id, entity_def_id)
             if key in existing_map:
                 db_ids.append(existing_map[key].id)
             else:
                 # OK - source can report deletions for entities never synced
-                sync_context.logger.debug(
-                    f"DELETE entity {entity.entity_id} not in DB (never synced)"
-                )
+                sync_context.logger.debug(f"DELETE entity {entity.entity_id} not in DB (never synced)")
 
         if db_ids:
             async with get_db_context() as db:
@@ -986,9 +935,7 @@ class EntityPipeline:
                     converter_groups[converter] = []
                 converter_groups[converter].append((entity, key))
             except EntityProcessingError as e:
-                sync_context.logger.warning(
-                    f"Skipping {entity.__class__.__name__}[{entity.entity_id}]: {e}"
-                )
+                sync_context.logger.warning(f"Skipping {entity.__class__.__name__}[{entity.entity_id}]: {e}")
                 failed_entities.append(entity)
 
         # Step 3: Batch convert each partition and append content to entities
@@ -1025,15 +972,17 @@ class EntityPipeline:
                         # Append content section
                         entity.textual_representation += f"\n\n# Content\n\n{text_content}"
 
+                    # Heartbeat between sub-batches
+                    await sync_context.progress.heartbeat()
+                    await asyncio.sleep(0)
+
                 except SyncFailureError:
                     # Infrastructure failure - propagate to fail entire sync
                     raise
                 except EntityProcessingError as e:
                     # Recoverable converter issue - skip sub-batch
                     converter_name = converter.__class__.__name__
-                    sync_context.logger.warning(
-                        f"Batch conversion skipped for {converter_name} sub-batch: {e}"
-                    )
+                    sync_context.logger.warning(f"Batch conversion skipped for {converter_name} sub-batch: {e}")
                     failed_entities.extend([entity for entity, _ in sub_batch])
                 except Exception as e:
                     # Unexpected errors - mark sub-batch as failed but continue
@@ -1050,9 +999,7 @@ class EntityPipeline:
                 if entity in entities:
                     entities.remove(entity)
             await sync_context.progress.increment("skipped", len(failed_entities))
-            sync_context.logger.warning(
-                f"Removed {len(failed_entities)} entities that failed conversion"
-            )
+            sync_context.logger.warning(f"Removed {len(failed_entities)} entities that failed conversion")
 
     def _get_converter_and_key(self, entity: BaseEntity) -> Tuple[Any, Optional[str]]:
         """Get the appropriate converter and key for an entity.
@@ -1111,9 +1058,7 @@ class EntityPipeline:
 
         for entity, chunks in zip(entities, chunk_lists, strict=True):
             if not chunks:
-                sync_context.logger.warning(
-                    f"No chunks for {entity.__class__.__name__}[{entity.entity_id}]"
-                )
+                sync_context.logger.warning(f"No chunks for {entity.__class__.__name__}[{entity.entity_id}]")
                 failed_entities.append(entity)
                 continue
 
@@ -1122,9 +1067,7 @@ class EntityPipeline:
             # Create one new entity per chunk
             for chunk_idx, chunk in enumerate(chunks):
                 if not chunk["text"] or not chunk["text"].strip():
-                    sync_context.logger.error(
-                        f"Empty chunk for {entity.entity_id} - skipping entity"
-                    )
+                    sync_context.logger.error(f"Empty chunk for {entity.entity_id} - skipping entity")
                     failed_entities.append(entity)
                     break
 
@@ -1146,8 +1089,7 @@ class EntityPipeline:
             # Log entity multiplication
             if not (failed_entities and entity in failed_entities):
                 sync_context.logger.debug(
-                    f"{entity.__class__.__name__}[{entity.entity_id}]: "
-                    f"multiplied into {len(chunks)} chunk entities"
+                    f"{entity.__class__.__name__}[{entity.entity_id}]: multiplied into {len(chunks)} chunk entities"
                 )
 
         # Mark failed entities as skipped
@@ -1183,9 +1125,7 @@ class EntityPipeline:
             from magika import Magika
             from tree_sitter_language_pack import get_parser
         except ImportError:
-            sync_context.logger.warning(
-                "Magika or tree-sitter not available - cannot validate language support"
-            )
+            sync_context.logger.warning("Magika or tree-sitter not available - cannot validate language support")
             return entities, []
 
         magika = Magika()
@@ -1203,40 +1143,29 @@ class EntityPipeline:
                 try:
                     get_parser(detected_lang)
                     supported.append(entity)
-                    sync_context.logger.debug(
-                        f"Language {detected_lang} supported for {entity.name}"
-                    )
+                    sync_context.logger.debug(f"Language {detected_lang} supported for {entity.name}")
                 except LookupError:
                     unsupported.append(entity)
                     sync_context.logger.warning(
-                        f"Tree-sitter does not support language '{detected_lang}' "
-                        f"for {entity.name} - skipping entity"
+                        f"Tree-sitter does not support language '{detected_lang}' for {entity.name} - skipping entity"
                     )
             except Exception as e:
-                sync_context.logger.warning(
-                    f"Language detection failed for {entity.entity_id}: {e} - skipping"
-                )
+                sync_context.logger.warning(f"Language detection failed for {entity.entity_id}: {e} - skipping")
                 unsupported.append(entity)
 
         return supported, unsupported
 
-    async def _chunk_code_entities(
-        self, entities: List[BaseEntity], sync_context: SyncContext
-    ) -> List[BaseEntity]:
+    async def _chunk_code_entities(self, entities: List[BaseEntity], sync_context: SyncContext) -> List[BaseEntity]:
         """Chunk code entities with CodeChunker (AST-based)."""
         from airweave.platform.chunkers.code import CodeChunker
 
         # Filter out entities with unsupported languages
-        supported_entities, unsupported_entities = await self._filter_unsupported_code_languages(
-            entities, sync_context
-        )
+        supported_entities, unsupported_entities = await self._filter_unsupported_code_languages(entities, sync_context)
 
         # Skip unsupported entities
         if unsupported_entities:
             await sync_context.progress.increment("skipped", len(unsupported_entities))
-            sync_context.logger.warning(
-                f"Skipped {len(unsupported_entities)} code entities with unsupported languages"
-            )
+            sync_context.logger.warning(f"Skipped {len(unsupported_entities)} code entities with unsupported languages")
 
         if not supported_entities:
             sync_context.logger.debug("No supported code entities to chunk")
@@ -1246,24 +1175,18 @@ class EntityPipeline:
         chunker = CodeChunker()
         texts = [e.textual_representation for e in supported_entities]
 
-        sync_context.logger.debug(
-            f"Chunking {len(supported_entities)} code entities with CodeChunker"
-        )
+        sync_context.logger.debug(f"Chunking {len(supported_entities)} code entities with CodeChunker")
 
         try:
-            chunk_lists = await chunker.chunk_batch(texts)
+            chunk_lists = await chunker.chunk_batch(texts, sync_context)
         except SyncFailureError:
             raise
         except Exception as e:
             raise SyncFailureError(f"CodeChunker failed: {e}")
 
-        return await self._multiply_entities_from_chunks(
-            supported_entities, chunk_lists, sync_context
-        )
+        return await self._multiply_entities_from_chunks(supported_entities, chunk_lists, sync_context)
 
-    async def _chunk_textual_entities(
-        self, entities: List[BaseEntity], sync_context: SyncContext
-    ) -> List[BaseEntity]:
+    async def _chunk_textual_entities(self, entities: List[BaseEntity], sync_context: SyncContext) -> List[BaseEntity]:
         """Chunk textual entities with SemanticChunker (embedding similarity)."""
         from airweave.platform.chunkers.semantic import SemanticChunker
 
@@ -1273,7 +1196,7 @@ class EntityPipeline:
         sync_context.logger.debug(f"Chunking {len(entities)} textual entities with SemanticChunker")
 
         try:
-            chunk_lists = await chunker.chunk_batch(texts)
+            chunk_lists = await chunker.chunk_batch(texts, sync_context)
         except SyncFailureError:
             raise
         except Exception as e:
@@ -1309,9 +1232,7 @@ class EntityPipeline:
         code_entities = [e for e in entities if isinstance(e, CodeFileEntity)]
         textual_entities = [e for e in entities if not isinstance(e, CodeFileEntity)]
 
-        sync_context.logger.debug(
-            f"Entity routing: {len(code_entities)} code, {len(textual_entities)} textual"
-        )
+        sync_context.logger.debug(f"Entity routing: {len(code_entities)} code, {len(textual_entities)} textual")
 
         # Chunk each partition with appropriate chunker
         all_chunk_entities = []
@@ -1321,9 +1242,7 @@ class EntityPipeline:
             all_chunk_entities.extend(code_chunk_entities)
 
         if textual_entities:
-            textual_chunk_entities = await self._chunk_textual_entities(
-                textual_entities, sync_context
-            )
+            textual_chunk_entities = await self._chunk_textual_entities(textual_entities, sync_context)
             all_chunk_entities.extend(textual_chunk_entities)
 
         # Log statistics
@@ -1340,10 +1259,9 @@ class EntityPipeline:
                 f"Chunk statistics: min={min(token_counts)}, max={max(token_counts)}, "
                 f"avg={sum(token_counts) / len(token_counts):.1f} tokens"
             )
+            await sync_context.progress.heartbeat()
 
-        sync_context.logger.debug(
-            f"Entity multiplication: {len(entities)} → {len(all_chunk_entities)} chunk entities"
-        )
+        sync_context.logger.debug(f"Entity multiplication: {len(entities)} → {len(all_chunk_entities)} chunk entities")
 
         return all_chunk_entities
 
@@ -1373,12 +1291,14 @@ class EntityPipeline:
 
         # Prepare dense texts (textual_representation only)
         dense_texts = [e.textual_representation for e in chunk_entities]
+        await sync_context.progress.heartbeat()
 
         # Prepare sparse texts (JSON stringify entire entity excluding metadata)
         sparse_texts = []
         for entity in chunk_entities:
             entity_dict = entity.model_dump(mode="json", exclude={"airweave_system_metadata"})
             sparse_texts.append(json.dumps(entity_dict, sort_keys=True))
+        await sync_context.progress.heartbeat()
 
         # Compute dense embeddings (always required)
         # Create embedder with collection's vector_size (creates fresh instance)
@@ -1409,13 +1329,9 @@ class EntityPipeline:
         # Validation (should never fail - embedders guarantee correct length)
         for entity in chunk_entities:
             if not entity.airweave_system_metadata.vectors:
-                raise SyncFailureError(
-                    f"PROGRAMMING ERROR: Entity {entity.entity_id} has no vectors"
-                )
+                raise SyncFailureError(f"PROGRAMMING ERROR: Entity {entity.entity_id} has no vectors")
             if entity.airweave_system_metadata.vectors[0] is None:
-                raise SyncFailureError(
-                    f"PROGRAMMING ERROR: Entity {entity.entity_id} has no dense vector"
-                )
+                raise SyncFailureError(f"PROGRAMMING ERROR: Entity {entity.entity_id} has no dense vector")
 
         sync_context.logger.debug(
             f"Embedded {len(chunk_entities)} chunk entities "
@@ -1447,17 +1363,14 @@ class EntityPipeline:
 
         # Clear old chunks for updates
         if parent_ids_to_clear:
-            sync_context.logger.debug(
-                f"Clearing {len(parent_ids_to_clear)} updated entities from destinations"
-            )
+            sync_context.logger.debug(f"Clearing {len(parent_ids_to_clear)} updated entities from destinations")
             for dest in sync_context.destinations:
                 await self._retry_destination_operation(
-                    operation=lambda d=dest: d.bulk_delete_by_parent_ids(
-                        parent_ids_to_clear, sync_context.sync.id
-                    ),
+                    operation=lambda d=dest: d.bulk_delete_by_parent_ids(parent_ids_to_clear, sync_context.sync.id),
                     operation_name="update clear",
                     sync_context=sync_context,
                 )
+                await sync_context.progress.heartbeat()
 
         # Insert new chunks
         sync_context.logger.debug(f"Inserting {len(chunk_entities)} chunk entities to destinations")
@@ -1467,6 +1380,7 @@ class EntityPipeline:
                 operation_name="insert",
                 sync_context=sync_context,
             )
+            await sync_context.progress.heartbeat()
 
         sync_context.logger.debug("Destination persistence complete (commit point)")
 
@@ -1503,8 +1417,7 @@ class EntityPipeline:
                     if is_deadlock and attempt < max_retries:
                         wait_time = 0.1 * (2**attempt)
                         sync_context.logger.warning(
-                            f"Deadlock detected, retrying in {wait_time}s "
-                            f"(attempt {attempt + 1}/{max_retries})"
+                            f"Deadlock detected, retrying in {wait_time}s (attempt {attempt + 1}/{max_retries})"
                         )
                         await asyncio.sleep(wait_time)
                         continue
@@ -1519,36 +1432,28 @@ class EntityPipeline:
                     deduped = []
                     for entity in inserts:
                         if entity.entity_id in seen:
-                            sync_context.logger.debug(
-                                f"Duplicate in batch: {entity.entity_id} - using latest"
-                            )
+                            sync_context.logger.debug(f"Duplicate in batch: {entity.entity_id} - using latest")
                             deduped[seen[entity.entity_id]] = entity
                         else:
                             seen[entity.entity_id] = len(deduped)
                             deduped.append(entity)
 
                     if len(deduped) < len(inserts):
-                        sync_context.logger.debug(
-                            f"Deduplicated {len(inserts)} → {len(deduped)} inserts"
-                        )
+                        sync_context.logger.debug(f"Deduplicated {len(inserts)} → {len(deduped)} inserts")
 
                     # Build create objects (with deterministic ordering to avoid deadlock cycles)
                     ordered_entities: List[Tuple[UUID, BaseEntity]] = []
                     for entity in deduped:
                         entity_def_id = self._resolve_entity_definition_id(entity, sync_context)
                         if not entity_def_id:
-                            raise SyncFailureError(
-                                f"Entity type {entity.__class__.__name__} not in entity_map"
-                            )
+                            raise SyncFailureError(f"Entity type {entity.__class__.__name__} not in entity_map")
                         if not entity.airweave_system_metadata.hash:
                             raise SyncFailureError(f"Entity {entity.entity_id} missing hash")
 
                         ordered_entities.append((entity_def_id, entity))
 
                     if ordered_entities:
-                        ordered_entities.sort(
-                            key=lambda item: (item[0].int if item[0] else 0, item[1].entity_id)
-                        )
+                        ordered_entities.sort(key=lambda item: (item[0].int if item[0] else 0, item[1].entity_id))
 
                     create_objs = [
                         schemas.EntityCreate(
@@ -1563,11 +1468,7 @@ class EntityPipeline:
 
                     # Diagnostics: record which worker is performing this DB batch
                     current_task = asyncio.current_task()
-                    task_name = (
-                        current_task.get_name()
-                        if current_task and current_task.get_name()
-                        else "unknown"
-                    )
+                    task_name = current_task.get_name() if current_task and current_task.get_name() else "unknown"
                     sample_ids = [entity.entity_id for _, entity in ordered_entities[:10]]
                     sync_context.logger.debug(
                         "[DB] Task %s upserting %d inserts (sample: %s)",
@@ -1578,6 +1479,7 @@ class EntityPipeline:
 
                     # Bulk upsert (handles cross-batch duplicates)
                     await crud.entity.bulk_create(db, objs=create_objs, ctx=sync_context.ctx)
+                    await sync_context.progress.heartbeat()
                     sync_context.logger.debug(f"Created {len(create_objs)} DB records")
 
                 # Handle UPDATEs
@@ -1610,14 +1512,8 @@ class EntityPipeline:
                         update_records.sort(key=lambda item: item[0])
                         update_pairs = [(db_id, new_hash) for db_id, new_hash, _ in update_records]
                         current_task = asyncio.current_task()
-                        task_name = (
-                            current_task.get_name()
-                            if current_task and current_task.get_name()
-                            else "unknown"
-                        )
-                        sample_update_ids = [
-                            entity.entity_id for _, _, entity in update_records[:10]
-                        ]
+                        task_name = current_task.get_name() if current_task and current_task.get_name() else "unknown"
+                        sample_update_ids = [entity.entity_id for _, _, entity in update_records[:10]]
                         sync_context.logger.debug(
                             "[DB] Task %s updating %d hashes (sample: %s)",
                             task_name,
@@ -1640,8 +1536,7 @@ class EntityPipeline:
         if total_synced > 0:
             await sync_context.guard_rail.increment(ActionType.ENTITIES, amount=total_synced)
             sync_context.logger.debug(
-                f"Incremented guard_rail ENTITIES usage by {total_synced} "
-                f"({len(inserts)} inserts + {len(updates)} updates)"
+                f"Incremented guard_rail ENTITIES usage by {total_synced} ({len(inserts)} inserts + {len(updates)} updates)"
             )
 
         # Update entity state tracker for real-time UI updates via pubsub
@@ -1680,9 +1575,7 @@ class EntityPipeline:
                         delta=count,
                     )
 
-        sync_context.logger.debug(
-            f"Database persistence complete: {len(inserts)} inserts, {len(updates)} updates"
-        )
+        sync_context.logger.debug(f"Database persistence complete: {len(inserts)} inserts, {len(updates)} updates")
 
     async def _update_progress(
         self,
@@ -1987,12 +1880,8 @@ class EntityPipeline:
                     first_error_time = time.time()
 
                 # Build error context using helper methods
-                error_context = self._build_base_error_context(
-                    e, operation_name, attempt_count, sync_context
-                )
-                await self._add_destination_details_to_error_context(
-                    error_context, sync_context, attempt_count
-                )
+                error_context = self._build_base_error_context(e, operation_name, attempt_count, sync_context)
+                await self._add_destination_details_to_error_context(error_context, sync_context, attempt_count)
                 self._extract_qdrant_error_details(e, error_context)
                 self._extract_http_error_details(e, error_context)
 
@@ -2116,9 +2005,7 @@ class EntityPipeline:
             # Check if source has file downloader
             # Note: Not all sources have file_downloader (e.g., API-only sources)
             if not hasattr(sync_context.source, "file_downloader"):
-                sync_context.logger.debug(
-                    "Source has no file downloader (API-only source), skipping temp cleanup"
-                )
+                sync_context.logger.debug("Source has no file downloader (API-only source), skipping temp cleanup")
                 return
 
             downloader = sync_context.source.file_downloader
@@ -2133,6 +2020,4 @@ class EntityPipeline:
         except Exception as e:
             # Log but don't raise - we're in a finally block
             # The original sync error (if any) should propagate, not be masked by cleanup errors
-            sync_context.logger.warning(
-                f"Final temp file cleanup failed (non-fatal): {e}", exc_info=True
-            )
+            sync_context.logger.warning(f"Final temp file cleanup failed (non-fatal): {e}", exc_info=True)

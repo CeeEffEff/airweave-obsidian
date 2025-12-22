@@ -93,6 +93,8 @@ navigation:
       path: docs/pages/connectors/monday/main.mdx
     - page: Notion
       path: docs/pages/connectors/notion/main.mdx
+    - page: Obsidian
+      path: docs/pages/connectors/obsidian/main.mdx
     - page: Onedrive
       path: docs/pages/connectors/onedrive/main.mdx
     - page: Onenote

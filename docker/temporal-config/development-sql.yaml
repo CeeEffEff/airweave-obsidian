@@ -23,11 +23,11 @@ system.defaultWorkflowRunTimeout:
 
 # Set default workflow task timeout
 system.defaultWorkflowTaskTimeout:
-  - value: "10s"
+  - value: "60s"
 
 # Set default activity timeout
 system.defaultActivityTimeout:
-  - value: "30s"
+  - value: "60s"
 
 # Enable debug mode for development
 system.enableDebugMode:

@@ -60,9 +60,7 @@ class SyncProgress:
 
             # Check if we should publish
             if total_ops - self._last_published >= self._publish_threshold:
-                self.logger.debug(
-                    f"Progress threshold reached: {total_ops} total ops, publishing update"
-                )
+                self.logger.debug(f"Progress threshold reached: {total_ops} total ops, publishing update")
                 await self._publish()
                 self._last_published = total_ops
 
@@ -90,66 +88,31 @@ class SyncProgress:
             json.dumps(data),
         )
 
-    async def finalize(self, status: SyncJobStatus) -> None:
-        """Publish final progress with the sync job status.
+    async def heartbeat(self) -> None:
+        """Explicitly update the last_update_timestamp and publish current state.
 
-        Args:
-            status: The final status of the sync job
+        Used to keep the sync job alive during long-running operations that
+        don't produce incremental item progress (e.g., chunking, embedding).
         """
-        async with self._lock:  # Ensure finalize is also synchronized
-            # Set the final status
-            self.stats.status = status
+        async with self._lock:
+            self.logger.info(f"Heartbeat for job {self.job_id}")
+            await self._publish()
 
-            # Map status to logging details
-            status_map = {
-                SyncJobStatus.COMPLETED: ("✅", "Sync completed successfully", "info"),
-                SyncJobStatus.CANCELLED: ("🚫", "Sync cancelled", "info"),
-                SyncJobStatus.FAILED: ("❌", "Sync failed", "error"),
-            }
-
-            status_emoji, status_text, log_level = status_map.get(
-                status, ("❓", f"Sync ended with status: {status.value}", "warning")
-            )
-
-            # Log final status
-            total_ops = sum(
-                [
-                    self.stats.inserted,
-                    self.stats.updated,
-                    self.stats.deleted,
-                    self.stats.kept,
-                    self.stats.skipped,
-                ]
-            )
-
-            message = (
-                f"{status_emoji} {status_text} - Total: {total_ops} | "
-                f"Inserted: {self.stats.inserted} | Updated: {self.stats.updated} | "
-                f"Deleted: {self.stats.deleted} | Kept: {self.stats.kept} | "
-                f"Skipped: {self.stats.skipped}"
-            )
-
-            if log_level == "error":
-                self.logger.warning(message)
-            elif log_level == "warning":
-                self.logger.warning(message)
-            else:
-                self.logger.info(message)
-
+    async def finalize(self, status: SyncJobStatus) -> None:
+        """Finalize progress tracking by publishing the last state."""
+        async with self._lock:
+            self.logger.info(f"Finalizing progress for job {self.job_id} with status {status}")
             await self._publish()
 
     def to_dict(self) -> dict:
         """Convert progress to a dictionary."""
         return self.stats.model_dump()
 
-    async def update_entities_encountered_count(
-        self, entities_encountered: dict[str, set[str]]
-    ) -> None:
+    async def update_entities_encountered_count(self, entities_encountered: dict[str, set[str]]) -> None:
         """Update the entities encountered tracking."""
         async with self._lock:  # Synchronize this as well
             self.stats.entities_encountered = {
-                entity_type: len(entity_ids)
-                for entity_type, entity_ids in entities_encountered.items()
+                entity_type: len(entity_ids) for entity_type, entity_ids in entities_encountered.items()
             }
 
     async def _log_status_update(self, total_ops: int) -> None:
@@ -173,10 +136,7 @@ class SyncProgress:
         entity_info = ""
         if self.stats.entities_encountered:
             entity_summary = ", ".join(
-                [
-                    f"{entity_type}: {count}"
-                    for entity_type, count in self.stats.entities_encountered.items()
-                ]
+                [f"{entity_type}: {count}" for entity_type, count in self.stats.entities_encountered.items()]
             )
             entity_info = f" | Entities: {entity_summary}"
 
@@ -216,9 +176,7 @@ class SyncEntityStateTracker:
         self.logger = logger
 
         # Initialize with database counts
-        self.entity_counts: Dict[UUID, int] = {
-            count.entity_definition_id: count.count for count in initial_counts
-        }
+        self.entity_counts: Dict[UUID, int] = {count.entity_definition_id: count.count for count in initial_counts}
 
         # Track entity definition metadata for name resolution
         self.entity_metadata: Dict[UUID, Dict] = {}
@@ -229,8 +187,7 @@ class SyncEntityStateTracker:
                 "description": count.entity_definition_description,
             }
             self.logger.info(
-                f"📚 Loaded metadata for {count.entity_definition_id}: "
-                f"{count.entity_definition_name} (count={count.count})"
+                f"📚 Loaded metadata for {count.entity_definition_id}: {count.entity_definition_name} (count={count.count})"
             )
 
         # Publishing control
@@ -264,9 +221,7 @@ class SyncEntityStateTracker:
             # Initialize count if this is a new entity type
             if entity_definition_id not in self.entity_counts:
                 self.entity_counts[entity_definition_id] = 0
-                self.logger.info(
-                    f"🆕 New entity type encountered: {entity_definition_id}, name={entity_name}"
-                )
+                self.logger.info(f"🆕 New entity type encountered: {entity_definition_id}, name={entity_name}")
 
             # Always update or register metadata if entity_name is provided
             # This handles cases where initial_counts might be empty or incomplete
@@ -276,9 +231,7 @@ class SyncEntityStateTracker:
                     "type": entity_type or "unknown",
                     "description": entity_description or "",
                 }
-                self.logger.info(
-                    f"📝 Registered metadata for entity {entity_definition_id}: {entity_name}"
-                )
+                self.logger.info(f"📝 Registered metadata for entity {entity_definition_id}: {entity_name}")
 
             # Log the action for debugging
             old_count = self.entity_counts[entity_definition_id]
@@ -289,18 +242,14 @@ class SyncEntityStateTracker:
                 self.entity_counts[entity_definition_id] += delta
                 self._total_operations += 1
             elif action == "delete":
-                self.entity_counts[entity_definition_id] = max(
-                    0, self.entity_counts[entity_definition_id] - delta
-                )
+                self.entity_counts[entity_definition_id] = max(0, self.entity_counts[entity_definition_id] - delta)
                 self._total_operations += 1
             elif action == "update":
                 # Updates don't change the count, just track the operation
                 self._total_operations += 1
 
             new_count = self.entity_counts[entity_definition_id]
-            entity_name_display = self.entity_metadata.get(entity_definition_id, {}).get(
-                "name", str(entity_definition_id)
-            )
+            entity_name_display = self.entity_metadata.get(entity_definition_id, {}).get("name", str(entity_definition_id))
             self.logger.debug(
                 f"🔢 Entity count update: {entity_name_display} - action={action}, "
                 f"count: {old_count} → {new_count}, total_ops={self._total_operations}"
@@ -332,9 +281,7 @@ class SyncEntityStateTracker:
             else:
                 # If we don't have metadata, use the UUID as a fallback
                 # This ensures ALL entities are counted in the breakdown
-                self.logger.warning(
-                    f"⚠️ No metadata for entity {def_id} (count={count}), using ID as name"
-                )
+                self.logger.warning(f"⚠️ No metadata for entity {def_id} (count={count}), using ID as name")
                 entity_counts_named[str(def_id)] = count
 
         # Calculate total entities
@@ -351,13 +298,9 @@ class SyncEntityStateTracker:
 
         try:
             # Use the new core_pubsub with "sync_job_state" namespace
-            subscribers = await core_pubsub.publish(
-                "sync_job_state", self.job_id, state_update.model_dump_json()
-            )
+            subscribers = await core_pubsub.publish("sync_job_state", self.job_id, state_update.model_dump_json())
 
-            self.logger.debug(
-                f"✅ Published entity state to {subscribers} subscribers: {entity_counts_named}"
-            )
+            self.logger.debug(f"✅ Published entity state to {subscribers} subscribers: {entity_counts_named}")
         except Exception as e:
             self.logger.error(f"Failed to publish entity state: {e}")
 
@@ -403,9 +346,7 @@ class SyncEntityStateTracker:
             )
 
             try:
-                await core_pubsub.publish(
-                    "sync_job_state", self.job_id, completion_msg.model_dump_json()
-                )
+                await core_pubsub.publish("sync_job_state", self.job_id, completion_msg.model_dump_json())
 
                 # Log based on status
                 status_text = {

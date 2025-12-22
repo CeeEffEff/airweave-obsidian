@@ -30,7 +30,7 @@ services:
     container_name: airweave-redis
     image: redis:7-alpine
     ports:
-      - "6380:6380"
+      - "6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:

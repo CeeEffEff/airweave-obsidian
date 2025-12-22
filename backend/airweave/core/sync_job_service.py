@@ -46,11 +46,11 @@ class SyncJobService:
         if started_at:
             update_data["started_at"] = started_at
 
-        if status == SyncJobStatus.COMPLETED and completed_at:
-            update_data["completed_at"] = completed_at
+        # Ensure terminal states get terminal timestamps
+        if status in [SyncJobStatus.COMPLETED, SyncJobStatus.CANCELLED]:
+            update_data["completed_at"] = completed_at or utc_now_naive()
         elif status == SyncJobStatus.FAILED:
-            if failed_at:
-                update_data["failed_at"] = failed_at or utc_now_naive()
+            update_data["failed_at"] = failed_at or utc_now_naive()
             if error:
                 update_data["error"] = error
 
@@ -62,10 +62,7 @@ class SyncJobService:
 
         # Update status with string value directly
         await db.execute(
-            text(
-                "UPDATE sync_job SET status = :status, "
-                "modified_at = :modified_at WHERE id = :sync_job_id"
-            ),
+            text("UPDATE sync_job SET status = :status, modified_at = :modified_at WHERE id = :sync_job_id"),
             {
                 "status": status_value,
                 "modified_at": utc_now_naive(),
@@ -103,9 +100,7 @@ class SyncJobService:
                     stats_data = self._build_stats_update_data(stats)
                     update_data.update(stats_data)
 
-                timestamp_data = self._build_timestamp_update_data(
-                    status, started_at, completed_at, failed_at, error
-                )
+                timestamp_data = self._build_timestamp_update_data(status, started_at, completed_at, failed_at, error)
                 update_data.update(timestamp_data)
 
                 # Update status using raw SQL

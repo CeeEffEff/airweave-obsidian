@@ -1,6 +1,5 @@
 """Module for syncing embedding models, sources, destinations, and auth providers."""
 
-import asyncio
 import importlib
 import inspect
 import os
@@ -39,7 +38,7 @@ def _extract_template_variables(template_string: str) -> set[str]:
     return set(matches)
 
 
-def _validate_source_template_config(source_class: Type[BaseSource]) -> None:
+async def _validate_source_template_config(source_class: Type[BaseSource]) -> None:
     """Validate that source's YAML template variables match config class RequiredTemplateConfigs.
 
     Args:
@@ -60,7 +59,7 @@ def _validate_source_template_config(source_class: Type[BaseSource]) -> None:
         from airweave.platform.auth.settings import integration_settings
 
         # Get settings (note: this is sync context, but integration_settings is loaded at startup)
-        oauth_settings = asyncio.run(integration_settings.get_by_short_name(short_name))
+        oauth_settings = await integration_settings.get_by_short_name(short_name)
 
         # Skip if no OAuth settings or no templates
         if not oauth_settings:
@@ -79,9 +78,7 @@ def _validate_source_template_config(source_class: Type[BaseSource]) -> None:
         all_template_vars = url_vars | backend_url_vars
 
         if not all_template_vars:
-            sync_logger.warning(
-                f"Source '{short_name}' has url_template=true but no template variables found"
-            )
+            sync_logger.warning(f"Source '{short_name}' has url_template=true but no template variables found")
             return
 
         # Load config class and get template config fields
@@ -101,8 +98,7 @@ def _validate_source_template_config(source_class: Type[BaseSource]) -> None:
                 f"Fix: Add to {config_class_name}:\n"
                 + "\n".join(
                     [
-                        f"    {var}: str = RequiredTemplateConfig("
-                        f'title="{var.replace("_", " ").title()}")'
+                        f'    {var}: str = RequiredTemplateConfig(title="{var.replace("_", " ").title()}")'
                         for var in sorted(missing_in_config)
                     ]
                 )
@@ -118,8 +114,7 @@ def _validate_source_template_config(source_class: Type[BaseSource]) -> None:
 
         # Success!
         sync_logger.info(
-            f"✅ Template validation passed for '{short_name}': "
-            f"YAML variables {sorted(all_template_vars)} match config fields"
+            f"✅ Template validation passed for '{short_name}': YAML variables {sorted(all_template_vars)} match config fields"
         )
 
     except ValueError:
@@ -128,8 +123,7 @@ def _validate_source_template_config(source_class: Type[BaseSource]) -> None:
     except Exception as e:
         # Log but don't fail sync for validation errors (backward compatibility)
         sync_logger.warning(
-            f"Could not validate templates for '{short_name}': {e}. "
-            f"This is non-fatal but templates may not work correctly."
+            f"Could not validate templates for '{short_name}': {e}. This is non-fatal but templates may not work correctly."
         )
 
 
@@ -314,11 +308,7 @@ async def _sync_entity_definitions(db: AsyncSession) -> Dict[str, dict]:
     sync_logger.info("Syncing entity definitions to database.")
 
     # Get all Python files in the entities directory that aren't base or init files
-    entity_files = [
-        f
-        for f in os.listdir("airweave/platform/entities")
-        if f.endswith(".py") and not f.startswith("__")
-    ]
+    entity_files = [f for f in os.listdir("airweave/platform/entities") if f.endswith(".py") and not f.startswith("__")]
 
     from airweave.platform.entities._base import BaseEntity
 
@@ -345,8 +335,7 @@ async def _sync_entity_definitions(db: AsyncSession) -> Dict[str, dict]:
             # AND the class is actually defined in this module (not imported)
             if (
                 issubclass(cls, BaseEntity)
-                and cls.__module__
-                != "airweave.platform.entities._base"  # Exclude all classes from _base.py
+                and cls.__module__ != "airweave.platform.entities._base"  # Exclude all classes from _base.py
                 and cls.__module__ == full_module_name
             ):
                 if name in entity_registry:
@@ -365,9 +354,7 @@ async def _sync_entity_definitions(db: AsyncSession) -> Dict[str, dict]:
                 }
 
                 # Add to module registry
-                module_registry[module_name]["entity_classes"].append(
-                    f"{cls.__module__}.{cls.__name__}"
-                )
+                module_registry[module_name]["entity_classes"].append(f"{cls.__module__}.{cls.__name__}")
                 module_registry[module_name]["entity_names"].append(name)
 
                 # Create entity definition with filtered schema
@@ -375,9 +362,7 @@ async def _sync_entity_definitions(db: AsyncSession) -> Dict[str, dict]:
                     name=name,
                     description=cls.__doc__ or f"Data from {name}",
                     type=EntityType.JSON,
-                    entity_schema=_get_entity_schema_with_direct_fields_only(
-                        cls
-                    ),  # Get filtered schema
+                    entity_schema=_get_entity_schema_with_direct_fields_only(cls),  # Get filtered schema
                     module_name=module_name,
                     class_name=cls.__name__,
                 )
@@ -394,18 +379,14 @@ async def _sync_entity_definitions(db: AsyncSession) -> Dict[str, dict]:
 
     # Add entity IDs to the module registry
     for module_name, module_info in module_registry.items():
-        entity_ids = [
-            entity_id_map[name] for name in module_info["entity_names"] if name in entity_id_map
-        ]
+        entity_ids = [entity_id_map[name] for name in module_info["entity_names"] if name in entity_id_map]
         module_registry[module_name]["entity_ids"] = entity_ids
 
     sync_logger.info(f"Synced {len(entity_definitions)} entity definitions to database.")
     return module_registry
 
 
-async def _sync_sources(
-    db: AsyncSession, sources: list[Type[BaseSource]], module_entity_map: Dict[str, dict]
-) -> None:
+async def _sync_sources(db: AsyncSession, sources: list[Type[BaseSource]], module_entity_map: Dict[str, dict]) -> None:
     """Sync sources with the database.
 
     Args:
@@ -423,7 +404,7 @@ async def _sync_sources(
 
         # NEW: Validate template configuration if source has templates
         try:
-            _validate_source_template_config(source_class)
+            await _validate_source_template_config(source_class)
         except ValueError:
             # Template validation failures are critical - fail the sync
             sync_logger.error(f"Template validation failed for {source_module_name}")
@@ -432,9 +413,7 @@ async def _sync_sources(
         # Get entity IDs for this module
         output_entity_ids = []
         if source_module_name in module_entity_map:
-            output_entity_ids = [
-                UUID(id) for id in module_entity_map[source_module_name].get("entity_ids", [])
-            ]
+            output_entity_ids = [UUID(id) for id in module_entity_map[source_module_name].get("entity_ids", [])]
 
         # Convert oauth_type enum to string if present
         oauth_type = getattr(source_class, "_oauth_type", None)
@@ -444,9 +423,7 @@ async def _sync_sources(
         # Convert rate_limit_level enum to string if present
         rate_limit_level = getattr(source_class, "_rate_limit_level", None)
         if rate_limit_level:
-            rate_limit_level = (
-                rate_limit_level.value if hasattr(rate_limit_level, "value") else rate_limit_level
-            )
+            rate_limit_level = rate_limit_level.value if hasattr(rate_limit_level, "value") else rate_limit_level
 
         source_def = schemas.SourceCreate(
             name=source_class._name,
@@ -454,8 +431,10 @@ async def _sync_sources(
             auth_methods=[m.value for m in getattr(source_class, "_auth_methods", [])],
             oauth_type=oauth_type,
             requires_byoc=getattr(source_class, "_requires_byoc", False),
-            auth_config_class=getattr(source_class, "_auth_config_class", None),
-            config_class=source_class._config_class,
+            auth_config_class=getattr(
+                getattr(source_class, "_auth_config_class", None), "__name__", getattr(source_class, "_auth_config_class", None)
+            ),
+            config_class=getattr(source_class._config_class, "__name__", source_class._config_class),
             short_name=source_class._short_name,
             class_name=source_class.__name__,
             output_entity_definition_ids=output_entity_ids,
@@ -496,9 +475,7 @@ async def _sync_destinations(db: AsyncSession, destinations: list[Type[BaseDesti
     sync_logger.info(f"Synced {len(destination_definitions)} destinations to database.")
 
 
-async def _sync_auth_providers(
-    db: AsyncSession, auth_providers: list[Type[BaseAuthProvider]]
-) -> None:
+async def _sync_auth_providers(db: AsyncSession, auth_providers: list[Type[BaseAuthProvider]]) -> None:
     """Sync auth providers with the database.
 
     Args:
@@ -561,9 +538,7 @@ async def sync_platform_components(platform_dir: str, db: AsyncSession) -> None:
         sync_logger.info("Platform components sync completed successfully.")
     except ImportError as e:
         sync_logger.error(f"Platform sync failed due to import error: {e}")
-        sync_logger.error(
-            "Check that all required dependencies are installed and all modules can be imported."
-        )
+        sync_logger.error("Check that all required dependencies are installed and all modules can be imported.")
         raise
     except Exception as e:
         sync_logger.error(f"Platform sync failed with error: {e}")

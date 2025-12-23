@@ -1066,6 +1066,14 @@ class EntityPipeline:
 
             original_entity_id = entity.entity_id
 
+            # CRITICAL MEMORY FIX: Create a lightweight base for chunks by clearing large fields.
+            # We do this once per original entity to avoid duplication of large content (e.g. 8.3MB)
+            # during chunk multiplication. We keep the original 'entity' intact for DB persistence.
+            chunk_base = entity.model_copy(deep=True)
+            for large_field in ["content", "text_content", "raw_body", "body"]:
+                if hasattr(chunk_base, large_field):
+                    setattr(chunk_base, large_field, None)
+
             # Create one new entity per chunk
             for chunk_idx, chunk in enumerate(chunks):
                 if not chunk["text"] or not chunk["text"].strip():
@@ -1073,7 +1081,7 @@ class EntityPipeline:
                     failed_entities.append(entity)
                     break
 
-                chunk_entity = entity.model_copy(deep=True)
+                chunk_entity = chunk_base.model_copy(deep=True)
                 chunk_entity.textual_representation = chunk["text"]
 
                 # Set unique chunk entity_id

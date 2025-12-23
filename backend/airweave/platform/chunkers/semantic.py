@@ -1,6 +1,7 @@
 """Semantic chunker using NeuralChunker with SentenceChunker safety net."""
 
 import asyncio
+import gc
 from typing import Any, Dict, List, Optional
 
 from airweave.core.logging import logger
@@ -211,7 +212,7 @@ class SemanticChunker(BaseChunker):
         # Safety limit for semantic chunking to avoid OOM on massive documents
         # 7.5MB notes (observed) can balloon memory to 10GB+ under emulation
         # We process massive docs by splitting them into manageable chunks and recursing
-        MAX_SEMANTIC_INPUT_LENGTH = 30000
+        MAX_SEMANTIC_INPUT_LENGTH = 20000
 
         # If we have a single massive doc, split it into smaller docs and use batch logic
         if len(texts) == 1 and len(texts[0]) > MAX_SEMANTIC_INPUT_LENGTH:
@@ -274,6 +275,8 @@ class SemanticChunker(BaseChunker):
         # Final heartbeat before returning to activity
         if sync_context:
             await sync_context.progress.heartbeat()
+            # Explicit GC after batch processing
+            gc.collect()
             await asyncio.sleep(0)
 
         return final_results

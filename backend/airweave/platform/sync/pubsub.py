@@ -33,6 +33,8 @@ class SyncProgress:
         self.logger = logger
         self._last_status_update = 0
         self._status_update_interval = 50  # Log status every 50 items
+        self._last_heartbeat_time = 0.0
+        self._heartbeat_interval = 1.0  # Min 1 second between heartbeats
 
     def __getattr__(self, name: str) -> int:
         """Get counter value for any stat."""
@@ -99,8 +101,17 @@ class SyncProgress:
 
         Used to keep the sync job alive during long-running operations that
         don't produce incremental item progress (e.g., chunking, embedding).
+
+        Throttled to once per second to avoid flooding.
         """
-        self.logger.info(f"Heartbeat for job {self.job_id}")
+        import time
+
+        now = time.time()
+        if now - self._last_heartbeat_time < self._heartbeat_interval:
+            return
+
+        self._last_heartbeat_time = now
+        self.logger.debug(f"Heartbeat for job {self.job_id}")
         await self._publish()
 
     async def finalize(self, status: SyncJobStatus) -> None:

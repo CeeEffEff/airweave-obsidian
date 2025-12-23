@@ -184,7 +184,7 @@ class Settings(BaseSettings):
     # Sync configuration
     SYNC_MAX_WORKERS: int = 20
     SYNC_THREAD_POOL_SIZE: int = 100
-    SYNC_BATCH_SIZE: int = 64
+    SYNC_BATCH_SIZE: int = 16
     SYNC_MAX_BATCH_LATENCY_MS: int = 200
     DEFAULT_DENSE_EMBEDDER: str = "openai"
     SYNC_HASH_BATCH_SIZE: int = 10

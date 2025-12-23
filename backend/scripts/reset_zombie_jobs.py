@@ -37,4 +37,6 @@ async def reset_jobs(job_id: str = None):
 
 if __name__ == "__main__":
     jid = sys.argv[1] if len(sys.argv) > 1 else None
+    if jid == "--all":
+        jid = None
     asyncio.run(reset_jobs(jid))

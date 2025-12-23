@@ -1,8 +1,11 @@
 """Module for data synchronization with TRUE batching + toggleable batching."""
 
 import asyncio
+import gc
 import time
 from typing import Optional
+
+import psutil
 
 from airweave import schemas
 from airweave.analytics import business_events
@@ -232,6 +235,13 @@ class SyncOrchestrator:
                     batch_buffer = []
                     flush_deadline = None
 
+                # Memory safety: check usage and collect garbage periodically
+                if len(pending_tasks) % 5 == 0:
+                    process = psutil.Process()
+                    mem_mb = process.memory_info().rss / (1024 * 1024)
+                    self.sync_context.logger.debug(f"Memory usage: {mem_mb:.1f} MB | Pending tasks: {len(pending_tasks)}")
+                    gc.collect()
+
             # End-of-stream: flush any remaining buffered entities
             if batch_buffer:
                 pending_tasks = await self._submit_batch_and_trim(batch_buffer, pending_tasks)
@@ -275,6 +285,8 @@ class SyncOrchestrator:
         # Trim if we've hit max parallelism
         if len(pending_tasks) >= self.worker_pool.max_workers:
             pending_tasks = await self._handle_completed_tasks(pending_tasks)
+            # Collect garbage after heavy parallel processing
+            gc.collect()
 
         return pending_tasks
 

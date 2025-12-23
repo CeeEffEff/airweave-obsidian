@@ -5,6 +5,7 @@ from uuid import UUID
 
 from airweave import schemas
 from airweave.api.context import ApiContext
+from airweave.core.config import settings
 from airweave.core.guard_rail_service import GuardRailService
 from airweave.core.logging import ContextualLogger
 from airweave.platform.destinations._base import BaseDestination
@@ -55,8 +56,8 @@ class SyncContext:
 
     # batching knobs (read by SyncOrchestrator at init)
     should_batch: bool = True
-    batch_size: int = 64
-    max_batch_latency_ms: int = 200
+    batch_size: int = settings.SYNC_BATCH_SIZE
+    max_batch_latency_ms: int = settings.SYNC_MAX_BATCH_LATENCY_MS
 
     def __init__(
         self,
@@ -76,8 +77,8 @@ class SyncContext:
         force_full_sync: bool = False,
         # Micro-batching controls
         should_batch: bool = True,
-        batch_size: int = 64,
-        max_batch_latency_ms: int = 200,
+        batch_size: int = settings.SYNC_BATCH_SIZE,
+        max_batch_latency_ms: int = settings.SYNC_MAX_BATCH_LATENCY_MS,
         has_keyword_index: bool = False,
     ):
         """Initialize the sync context."""
